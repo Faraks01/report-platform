@@ -9,7 +9,7 @@ import type {
 } from '@report-platform/plugin-system';
 import { z } from 'zod';
 import { MOCK_DATABASE_ADAPTER } from '../../infrastructure/data-sources/mock-database.adapter';
-import { InvalidReportParametersError } from '../../domain/errors/domain.errors';
+import { parseReportParams } from './parse-report-params';
 
 const SalesSummaryParamsSchema = z.object({
   dateFrom: z.string().describe('Start date (YYYY-MM-DD)'),
@@ -59,11 +59,7 @@ export class SalesSummaryPlugin implements IReportGenerator<SalesSummaryParams> 
   ) {}
 
   async validateParams(params: unknown): Promise<SalesSummaryParams> {
-    const result = SalesSummaryParamsSchema.safeParse(params);
-    if (!result.success) {
-      throw new InvalidReportParametersError(result.error.message);
-    }
-    return result.data;
+    return parseReportParams(SalesSummaryParamsSchema, params);
   }
 
   async generate(params: SalesSummaryParams, context: ReportContext): Promise<ReportData> {

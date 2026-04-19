@@ -9,7 +9,7 @@ import type {
 } from '@report-platform/plugin-system';
 import { z } from 'zod';
 import { MOCK_API_ADAPTER } from '../../infrastructure/data-sources/mock-api.adapter';
-import { InvalidReportParametersError } from '../../domain/errors/domain.errors';
+import { parseReportParams } from './parse-report-params';
 
 const UserActivityParamsSchema = z.object({
   dateFrom: z.string().describe('Start date (YYYY-MM-DD)'),
@@ -67,11 +67,7 @@ export class UserActivityPlugin implements IReportGenerator<UserActivityParams> 
   ) {}
 
   async validateParams(params: unknown): Promise<UserActivityParams> {
-    const result = UserActivityParamsSchema.safeParse(params);
-    if (!result.success) {
-      throw new InvalidReportParametersError(result.error.message);
-    }
-    return result.data;
+    return parseReportParams(UserActivityParamsSchema, params);
   }
 
   async generate(params: UserActivityParams, context: ReportContext): Promise<ReportData> {
