@@ -8,48 +8,70 @@
 docker compose up --build
 ```
 
-После сборки (~3-5 минут) платформа доступна на http://localhost:3000
+После сборки (~3–5 минут) UI и API доступны через **api-gateway**: http://localhost:3000
+
+Опционально скопируйте `cp .env.example .env` в корне репозитория. В `docker-compose.yml` для Postgres и report-service используются переменные `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` и `REDIS_PORT` (значения по умолчанию заданы в compose, без `.env` всё поднимается как раньше).
 
 ## Локальная разработка
 
-**Предварительные требования:**
-- Node.js 20+
-- pnpm 9+
-- Docker (для PostgreSQL и Redis)
+**Требования:** Node.js 20+, pnpm 9+, Docker (для PostgreSQL и Redis).
+
+### Переменные окружения
+
+Все приложения читают **корневой** `.env` (каталог с `pnpm-workspace.yaml`). Пример и комментарии — в [`.env.example`](.env.example).
+
+| Область | Переменные (фрагмент) | Назначение |
+|---------|------------------------|------------|
+| Vite dev | `FRONTEND_DEV_PORT`, `FRONTEND_PROXY_TARGET` | Порт dev-сервера и куда проксировать `/api` (обычно gateway) |
+| API Gateway | `PORT`, `REPORT_SERVICE_URL`, `STATIC_PATH` | Порт gateway, URL report-service, путь к собранному SPA в production |
+| Report service | `PORT`, `DATABASE_*`, `REDIS_*`, `FILE_STORAGE_PATH` | Порт, Postgres, Redis, каталог файлов отчётов |
+| File service | `PORT`, `FILE_STORAGE_PATH` | Порт и тот же каталог файлов, что у report-service |
+| Логи | `LOG_LEVEL` | Уровень логирования (`libs/logger`) |
+
+Если файла `.env` нет, используются значения по умолчанию в коде (например `apps/backend/report-service/src/config/configuration.ts` и `main.ts` сервисов).
+
+### Команды
 
 ```bash
-# Зависимости
+cp .env.example .env   # по желанию
+
 pnpm install
 
-# Поднять инфраструктуру (PostgreSQL + Redis)
+# Инфраструктура (PostgreSQL + Redis)
 docker compose up postgres redis -d
 
-# Сборка библиотек
+# Сборка библиотек (перед первым turbo dev или при изменении libs)
 pnpm --filter=@report-platform/contracts build
+pnpm --filter=@report-platform/mime-map build
 pnpm --filter=@report-platform/plugin-system build
 pnpm --filter=@report-platform/logger build
 
-# Запуск всех сервисов в dev-режиме
+# Все сервисы в dev-режиме
 pnpm turbo dev
 ```
 
-Сервисы:
-| Сервис           | URL                     |
-|-----------------|-------------------------|
-| Frontend (UI)   | http://localhost:5173   |
-| API Gateway     | http://localhost:3000   |
-| Report Service  | http://localhost:4001   |
-| File Service    | http://localhost:4002   |
+Корневые скрипты: `pnpm build` (turbo build), `pnpm lint`, `pnpm test`, `pnpm clean`.
+
+### URL сервисов при локальном запуске
+
+Порты по умолчанию; при смене `FRONTEND_DEV_PORT` / `PORT` / `REPORT_SERVICE_URL` в `.env` подставьте свои значения.
+
+| Сервис | URL по умолчанию |
+|--------|------------------|
+| Frontend (Vite) | http://localhost:5173 |
+| API Gateway | http://localhost:3000 |
+| Report service | http://localhost:4001 |
+| File service | http://localhost:4002 |
 
 ## Сервисы
 
-| Сервис            | Порт | Назначение                                          |
-|------------------|------|-----------------------------------------------------|
-| `api-gateway`    | 3000 | HTTP прокси → report-service, раздача React SPA     |
+| Сервис | Порт (по умолчанию) | Назначение |
+|--------|---------------------|------------|
+| `api-gateway` | 3000 | HTTP прокси → report-service, раздача React SPA |
 | `report-service` | 4001 | REST API, генерация отчётов, плагин-система, BullMQ |
-| `file-service`   | 4002 | Файловый сервер (скачивание готовых отчётов)        |
-| `postgres`       | 5432 | Хранение метаданных задач                           |
-| `redis`          | 6379 | Брокер очереди BullMQ                               |
+| `file-service` | 4002 | Раздача готовых файлов отчётов |
+| `postgres` | 5432 | Метаданные задач |
+| `redis` | 6379 | Очередь BullMQ |
 
 ## API
 
@@ -63,10 +85,10 @@ GET    /api/reports/download/:jobId   # Скачать готовый файл
 
 ## Доступные отчёты
 
-| Тип              | Название               | Источник данных | Форматы |
-|-----------------|------------------------|-----------------|---------|
-| `sales-summary`  | Sales Summary Report   | Database (mock) | XLSX    |
-| `user-activity`  | User Activity Report   | External API (mock) | XLSX |
+| Тип | Название | Источник данных | Форматы |
+|-----|----------|-----------------|---------|
+| `sales-summary` | Sales Summary Report | Database (mock) | XLSX |
+| `user-activity` | User Activity Report | External API (mock) | XLSX |
 
 ## Стек
 
@@ -92,5 +114,6 @@ signal-lab/
     ├── contracts/            # Shared TypeScript типы и DTO
     ├── eslint-config/        # Shared ESLint конфигурация
     ├── logger/               # Structured logger (pino)
+    ├── mime-map/             # MIME-типы по расширению (report-service, file-service)
     └── plugin-system/        # @ReportPlugin декоратор, IReportGenerator
 ```

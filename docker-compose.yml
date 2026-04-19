@@ -1,16 +1,17 @@
+# Optional: copy .env.example to .env in the repo root to override defaults.
 version: '3.9'
 
 services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: reportdb
-      POSTGRES_USER: report
-      POSTGRES_PASSWORD: reportpass
+      POSTGRES_DB: ${POSTGRES_DB:-reportdb}
+      POSTGRES_USER: ${POSTGRES_USER:-report}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-reportpass}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U report -d reportdb"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-report} -d ${POSTGRES_DB:-reportdb}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -37,11 +38,11 @@ services:
       NODE_ENV: production
       DATABASE_HOST: postgres
       DATABASE_PORT: 5432
-      DATABASE_NAME: reportdb
-      DATABASE_USER: report
-      DATABASE_PASSWORD: reportpass
+      DATABASE_NAME: ${POSTGRES_DB:-reportdb}
+      DATABASE_USER: ${POSTGRES_USER:-report}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-reportpass}
       REDIS_HOST: redis
-      REDIS_PORT: 6379
+      REDIS_PORT: ${REDIS_PORT:-6379}
       FILE_STORAGE_PATH: /app/report_files
     volumes:
       - report_files:/app/report_files
