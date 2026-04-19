@@ -1,0 +1,105 @@
+version: '3.9'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: reportdb
+      POSTGRES_USER: report
+      POSTGRES_PASSWORD: reportpass
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U report -d reportdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - report-network
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --save "" --appendonly no
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - report-network
+
+  report-service:
+    build:
+      context: .
+      dockerfile: apps/backend/report-service/Dockerfile
+    environment:
+      PORT: 4001
+      NODE_ENV: production
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: reportdb
+      DATABASE_USER: report
+      DATABASE_PASSWORD: reportpass
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      FILE_STORAGE_PATH: /app/report_files
+    volumes:
+      - report_files:/app/report_files
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4001/api/reports || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - report-network
+
+  file-service:
+    build:
+      context: .
+      dockerfile: apps/backend/file-service/Dockerfile
+    environment:
+      PORT: 4002
+      NODE_ENV: production
+      FILE_STORAGE_PATH: /app/report_files
+    volumes:
+      - report_files:/app/report_files
+    depends_on:
+      - report-service
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4002/files/health 2>/dev/null || exit 0"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - report-network
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: apps/backend/api-gateway/Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+      REPORT_SERVICE_URL: http://report-service:4001
+      STATIC_PATH: /app/apps/backend/api-gateway/public
+    depends_on:
+      report-service:
+        condition: service_healthy
+    networks:
+      - report-network
+
+volumes:
+  postgres_data:
+  report_files:
+
+networks:
+  report-network:
+    driver: bridge

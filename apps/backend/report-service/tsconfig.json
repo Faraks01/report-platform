@@ -1,0 +1,13 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "paths": {
+      "@report-platform/contracts": ["../../../libs/contracts/dist"],
+      "@report-platform/plugin-system": ["../../../libs/plugin-system/dist"],
+      "@report-platform/logger": ["../../../libs/logger/dist"]
+    }
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist"]
+}
