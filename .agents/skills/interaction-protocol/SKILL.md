@@ -1,6 +1,11 @@
 ---
-alwaysApply: true
+name: interaction-protocol
+description: >
+  Enforces step → plan (A/B/C) → user choice → execute workflow for non-trivial work. Use when the
+  user invokes interaction-protocol, протокол взаимодействия, or asks for plans/options before
+  acting; also when tasks are multi-step or need explicit tradeoff discussion.
 ---
+
 # Протокол взаимодействия
 
 ## Протокол выполнения задач
