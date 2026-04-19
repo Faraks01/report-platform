@@ -10,7 +10,7 @@ async function bootstrap(): Promise<void> {
   app.setGlobalPrefix('api');
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   app.enableCors({ origin: '*' });
-  const port = process.env.PORT ?? 4001;
+  const port = Number(process.env.REPORT_SERVICE_PORT ?? 4001);
   await app.listen(port);
   console.log(`Report service running on port ${port}`);
 }

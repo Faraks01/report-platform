@@ -23,10 +23,12 @@ docker compose up --build
 | Область | Переменные (фрагмент) | Назначение |
 |---------|------------------------|------------|
 | Vite dev | `FRONTEND_DEV_PORT`, `FRONTEND_PROXY_TARGET` | Порт dev-сервера и куда проксировать `/api` (обычно gateway) |
-| API Gateway | `PORT`, `REPORT_SERVICE_URL`, `STATIC_PATH` | Порт gateway, URL report-service, путь к собранному SPA в production |
-| Report service | `PORT`, `DATABASE_*`, `REDIS_*`, `FILE_STORAGE_PATH` | Порт, Postgres, Redis, каталог файлов отчётов |
-| File service | `PORT`, `FILE_STORAGE_PATH` | Порт и тот же каталог файлов, что у report-service |
+| API Gateway | `API_GATEWAY_PORT`, `REPORT_SERVICE_URL`, `GATEWAY_VITE_DEV_URL`, `STATIC_PATH` | Порт gateway, URL report-service; при отсутствии `public/index.html` прокси на Vite; путь к SPA в production |
+| Report service | `REPORT_SERVICE_PORT`, `DATABASE_*`, `REDIS_*`, `FILE_STORAGE_PATH` | Порт, Postgres, Redis, каталог файлов отчётов |
+| File service | `FILE_SERVICE_PORT`, `FILE_STORAGE_PATH` | Порт и тот же каталог файлов, что у report-service |
 | Логи | `LOG_LEVEL` | Уровень логирования (`libs/logger`) |
+
+В корневом `.env` не задавайте общий `PORT`: при `pnpm turbo dev` все backend-процессы читают один файл; для портов используйте `API_GATEWAY_PORT`, `REPORT_SERVICE_PORT`, `FILE_SERVICE_PORT` (см. `.env.example`).
 
 Если файла `.env` нет, используются значения по умолчанию в коде (например `apps/backend/report-service/src/config/configuration.ts` и `main.ts` сервисов).
 
@@ -37,7 +39,7 @@ cp .env.example .env   # по желанию
 
 pnpm install
 
-# Инфраструктура (PostgreSQL + Redis)
+# Инфраструктура (PostgreSQL + Redis; порты 5432 и 6379 проброшены на localhost для dev на хосте)
 docker compose up postgres redis -d
 
 # Сборка библиотек (перед первым turbo dev или при изменении libs)
