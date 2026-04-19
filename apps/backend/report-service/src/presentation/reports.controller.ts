@@ -21,6 +21,7 @@ import type {
   ReportJobDto,
   GenerateReportResponseDto,
 } from '@report-platform/contracts';
+import { getMimeTypeForExtension } from '@report-platform/mime-map';
 import { GenerateReportUseCase } from '../application/use-cases/generate-report.use-case';
 import { GetJobStatusUseCase } from '../application/use-cases/get-job-status.use-case';
 import { ListJobsUseCase } from '../application/use-cases/list-jobs.use-case';
@@ -116,15 +117,8 @@ export class ReportsController {
     const buffer = await this.fileStorage.readFile(jobId, format);
     const filename = `${job.title.replace(/[^a-z0-9]/gi, '_')}_${jobId.slice(0, 8)}.${format}`;
 
-    const mimeTypes: Record<string, string> = {
-      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      pdf: 'application/pdf',
-      csv: 'text/csv',
-      json: 'application/json',
-    };
-
     res.set({
-      'Content-Type': mimeTypes[format] ?? 'application/octet-stream',
+      'Content-Type': getMimeTypeForExtension(format),
       'Content-Disposition': `attachment; filename="${filename}"`,
       'Content-Length': buffer.length,
     });

@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
+import { getMimeTypeForExtension } from '@report-platform/mime-map';
 
 @Controller('files')
 export class FilesController {
@@ -27,13 +28,7 @@ export class FilesController {
     }
 
     const ext = path.extname(safeName).toLowerCase().slice(1);
-    const mimeTypes: Record<string, string> = {
-      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      pdf: 'application/pdf',
-      csv: 'text/csv',
-      json: 'application/json',
-    };
-    const contentType = mimeTypes[ext] ?? 'application/octet-stream';
+    const contentType = getMimeTypeForExtension(ext);
 
     res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);

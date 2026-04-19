@@ -16,6 +16,7 @@
     "@nestjs/platform-express": "^10.3.0",
     "@nestjs/typeorm": "^10.0.2",
     "@report-platform/contracts": "workspace:*",
+    "@report-platform/mime-map": "workspace:*",
     "@report-platform/logger": "workspace:*",
     "@report-platform/plugin-system": "workspace:*",
     "bullmq": "^5.12.0",

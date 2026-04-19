@@ -75,6 +75,9 @@ importers:
       '@report-platform/contracts':
         specifier: workspace:*
         version: link:../../../libs/contracts
+      '@report-platform/mime-map':
+        specifier: workspace:*
+        version: link:../../../libs/mime-map
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
@@ -121,6 +124,9 @@ importers:
       '@report-platform/logger':
         specifier: workspace:*
         version: link:../../../libs/logger
+      '@report-platform/mime-map':
+        specifier: workspace:*
+        version: link:../../../libs/mime-map
       '@report-platform/plugin-system':
         specifier: workspace:*
         version: link:../../../libs/plugin-system
