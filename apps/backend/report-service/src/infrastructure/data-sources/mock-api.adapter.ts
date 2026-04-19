@@ -1,10 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import type {
-  IDataSourceAdapter,
-  DataQuery,
-  DataResult,
-  HealthStatus,
-} from '@report-platform/plugin-system';
+import type { DataQuery, DataResult } from '@report-platform/plugin-system';
+import { AbstractMockDataSourceAdapter } from './abstract-mock-data-source.adapter';
 
 export const MOCK_API_ADAPTER = Symbol('MockApiAdapter');
 
@@ -57,26 +53,25 @@ const MOCK_SEGMENTS: UserActivityRecord[] = [
 ];
 
 @Injectable()
-export class MockApiAdapter implements IDataSourceAdapter {
+export class MockApiAdapter extends AbstractMockDataSourceAdapter {
   readonly type = 'external-api' as const;
   readonly name = 'Mock External Analytics API';
+  protected readonly delayMs = 300;
 
-  async query<T>(query: DataQuery): Promise<DataResult<T>> {
-    await new Promise((r) => setTimeout(r, 300));
-
+  protected async dispatchQuery<T>(query: DataQuery): Promise<DataResult<T>> {
     if (query.query === 'user-activity') {
       const data = generateActivityData();
-      return { data: data as unknown as T[], count: data.length, executionTimeMs: 300 };
+      return { data: data as unknown as T[], count: data.length, executionTimeMs: this.delayMs };
     }
 
     if (query.query === 'user-segments') {
-      return { data: MOCK_SEGMENTS as unknown as T[], count: MOCK_SEGMENTS.length, executionTimeMs: 300 };
+      return {
+        data: MOCK_SEGMENTS as unknown as T[],
+        count: MOCK_SEGMENTS.length,
+        executionTimeMs: this.delayMs,
+      };
     }
 
-    return { data: [], count: 0, executionTimeMs: 300 };
-  }
-
-  async healthCheck(): Promise<HealthStatus> {
-    return { status: 'healthy', timestamp: new Date() };
+    return this.emptyResult<T>();
   }
 }

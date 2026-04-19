@@ -1,10 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import type {
-  IDataSourceAdapter,
-  DataQuery,
-  DataResult,
-  HealthStatus,
-} from '@report-platform/plugin-system';
+import type { DataQuery, DataResult } from '@report-platform/plugin-system';
+import { AbstractMockDataSourceAdapter } from './abstract-mock-data-source.adapter';
 
 export const MOCK_DATABASE_ADAPTER = Symbol('MockDatabaseAdapter');
 
@@ -45,25 +41,20 @@ const MOCK_SALES_DATA: SalesRecord[] = [
 ];
 
 @Injectable()
-export class MockDatabaseAdapter implements IDataSourceAdapter {
+export class MockDatabaseAdapter extends AbstractMockDataSourceAdapter {
   readonly type = 'database' as const;
   readonly name = 'Mock PostgreSQL Database';
+  protected readonly delayMs = 200;
 
-  async query<T>(query: DataQuery): Promise<DataResult<T>> {
-    await new Promise((r) => setTimeout(r, 200));
-
+  protected async dispatchQuery<T>(query: DataQuery): Promise<DataResult<T>> {
     if (query.query === 'sales') {
       return {
         data: MOCK_SALES_DATA as unknown as T[],
         count: MOCK_SALES_DATA.length,
-        executionTimeMs: 200,
+        executionTimeMs: this.delayMs,
       };
     }
 
-    return { data: [], count: 0, executionTimeMs: 200 };
-  }
-
-  async healthCheck(): Promise<HealthStatus> {
-    return { status: 'healthy', timestamp: new Date() };
+    return this.emptyResult<T>();
   }
 }
