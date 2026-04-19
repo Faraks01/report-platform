@@ -10,7 +10,6 @@ import {
   HttpStatus,
   NotFoundException,
   BadRequestException,
-  Logger,
   Inject,
 } from '@nestjs/common';
 import type { Response } from 'express';
@@ -30,16 +29,8 @@ import { FILE_STORAGE_TOKEN } from '../application/ports/i-file-storage.interfac
 import type { IFileStorage } from '../application/ports/i-file-storage.interface';
 import { REPORT_JOB_REPOSITORY_TOKEN } from '../application/ports/i-report-job-repository.interface';
 import type { IReportJobRepository } from '../application/ports/i-report-job-repository.interface';
-import {
-  ReportPluginNotFoundError,
-  ReportJobNotFoundError,
-  InvalidReportParametersError,
-} from '../domain/errors/domain.errors';
-
 @Controller('reports')
 export class ReportsController {
-  private readonly logger = new Logger(ReportsController.name);
-
   constructor(
     private readonly generateReportUseCase: GenerateReportUseCase,
     private readonly getJobStatusUseCase: GetJobStatusUseCase,
@@ -59,17 +50,7 @@ export class ReportsController {
   @Post('generate')
   @HttpCode(HttpStatus.ACCEPTED)
   async generate(@Body() body: GenerateReportRequestDto): Promise<GenerateReportResponseDto> {
-    try {
-      return await this.generateReportUseCase.execute(body);
-    } catch (err) {
-      if (err instanceof ReportPluginNotFoundError) {
-        throw new NotFoundException(err.message);
-      }
-      if (err instanceof InvalidReportParametersError) {
-        throw new BadRequestException(err.message);
-      }
-      throw err;
-    }
+    return this.generateReportUseCase.execute(body);
   }
 
   @Get('jobs')
@@ -85,14 +66,7 @@ export class ReportsController {
 
   @Get('jobs/:jobId')
   async getJobStatus(@Param('jobId') jobId: string): Promise<ReportJobDto> {
-    try {
-      return await this.getJobStatusUseCase.execute(jobId);
-    } catch (err) {
-      if (err instanceof ReportJobNotFoundError) {
-        throw new NotFoundException(err.message);
-      }
-      throw err;
-    }
+    return this.getJobStatusUseCase.execute(jobId);
   }
 
   @Get('download/:jobId')
