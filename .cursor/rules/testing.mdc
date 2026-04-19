@@ -1,0 +1,259 @@
+---
+alwaysApply: false
+---
+# Правила тестирования
+
+Стандарты и практики для тестирования Report Platform с фокусом на интеграционное тестирование генерации отчетов.
+
+## Стратегия тестирования для Report Platform
+
+### Адаптированная пирамида тестов:
+```
+     E2E Tests (10-15%)
+   ─────────────────────
+  Integration Tests (35-45%)  ← Больше интеграционных тестов
+ ───────────────────────────
+Unit Tests (40-55%)
+```
+
+**Особенности для Report Platform:**
+- **Unit Tests** (40-55%) - доменная логика, валидация параметров, утилиты
+- **Integration Tests** (35-45%) - генерация отчетов, плагины, data sources, очереди  
+- **E2E Tests** (10-15%) - пользовательские сценарии через React UI
+
+**Причины смещения к интеграционным тестам:**
+1. **Критичность генерации отчетов** - основная бизнес-функция
+2. **Сложность взаимодействий** - плагины + data sources + файловая генерация
+3. **Асинхронная природа** - очереди и фоновые задачи
+4. **Множественные форматы** - XLSX, PDF, CSV генерация
+
+<!-- НАСТРОЙКА: Увеличивайте долю E2E тестов для критически важных отчетов -->
+
+## Структура тестов
+
+### Организация файлов:
+```
+service-name/
+├── domain/
+│   ├── entities/
+│   │   ├── report.entity.ts
+│   │   └── report.entity.spec.ts     # Unit тесты доменной логики
+│   └── value-objects/
+│       ├── report-job.vo.ts
+│       └── report-job.vo.spec.ts
+├── application/
+│   ├── use-cases/
+│   │   ├── generate-report.use-case.ts
+│   │   └── generate-report.use-case.spec.ts
+│   └── plugins/
+│       ├── sales-summary.plugin.ts
+│       ├── sales-summary.plugin.spec.ts          # Unit тесты плагина
+│       └── sales-summary.plugin.integration.spec.ts # Integration с data sources
+├── infrastructure/
+│   ├── queues/
+│   │   ├── report-processor.ts
+│   │   └── report-processor.integration.spec.ts   # Тесты очередей
+│   ├── data-sources/
+│   │   ├── database.adapter.ts
+│   │   └── database.adapter.integration.spec.ts   # Тесты адаптеров
+│   └── file-generators/
+│       ├── xlsx-generator.ts
+│       └── xlsx-generator.integration.spec.ts     # Тесты генерации
+└── presentation/
+    ├── controllers/
+    │   ├── reports.controller.ts
+    │   └── reports.controller.e2e.spec.ts         # HTTP API тесты
+    └── frontend/
+        ├── components/
+        │   └── __tests__/                         # React компоненты
+        └── e2e/
+            └── report-generation.e2e.spec.ts      # Полный пользовательский флоу
+```
+
+### Соглашения именования:
+- **Unit тесты**: `*.spec.ts`
+- **Integration тесты**: `*.integration.spec.ts`  
+- **E2E тесты**: `*.e2e.spec.ts`
+- **React тесты**: `__tests__/ComponentName.test.tsx`
+
+## Unit Tests
+
+### Доменный слой (Domain)
+
+**Тестируем бизнес-логику Report Platform в изоляции:**
+
+```typescript
+// domain/value-objects/report-job.vo.spec.ts
+describe('ReportJobVO', () => {
+  describe('startProcessing', () => {
+    it('should transition pending → processing', () => {
+      const job = ReportJobVO.create({ reportId: ReportId.generate(), format: 'xlsx' });
+
+      const started = job.startProcessing();
+
+      expect(started.status).toBe('processing');
+      expect(started.startedAt).toBeDefined();
+    });
+
+    it('should throw when job is not pending', () => {
+      const job = ReportJobVO.create({ reportId: ReportId.generate(), format: 'xlsx' });
+      const processing = job.startProcessing();
+
+      expect(() => processing.startProcessing()).toThrow(InvalidJobStateTransitionError);
+    });
+  });
+
+  describe('complete', () => {
+    it('should set status completed and store downloadUrl', () => {
+      const job = ReportJobVO.create({ reportId: ReportId.generate(), format: 'xlsx' })
+        .startProcessing();
+
+      const completed = job.complete('https://storage/file.xlsx', 4096);
+
+      expect(completed.status).toBe('completed');
+      expect(completed.downloadUrl).toBe('https://storage/file.xlsx');
+      expect(completed.progress).toBe(100);
+    });
+  });
+
+  describe('fail', () => {
+    it('should set status failed and store error message', () => {
+      const job = ReportJobVO.create({ reportId: ReportId.generate(), format: 'xlsx' })
+        .startProcessing();
+
+      const failed = job.fail('Data source timeout');
+
+      expect(failed.status).toBe('failed');
+      expect(failed.error).toBe('Data source timeout');
+      expect(failed.completedAt).toBeDefined(); // completedAt проставляется и для failed
+    });
+  });
+});
+```
+
+```typescript
+// domain/entities/report.entity.spec.ts
+describe('ReportEntity', () => {
+  describe('canBeAccessedBy', () => {
+    it('should allow access for the owner', () => {
+      const ownerId = UserId.fromString('user-1');
+      const report = ReportEntity.create({
+        type: 'sales-summary',
+        title: 'Sales Q1',
+        parameters: {},
+        createdBy: 'user-1',
+      });
+
+      expect(report.canBeAccessedBy(ownerId)).toBe(true);
+    });
+
+    it('should deny access for other users', () => {
+      const otherId = UserId.fromString('user-2');
+      const report = ReportEntity.create({
+        type: 'sales-summary',
+        title: 'Sales Q1',
+        parameters: {},
+        createdBy: 'user-1',
+      });
+
+      expect(report.canBeAccessedBy(otherId)).toBe(false);
+    });
+  });
+});
+```
+
+### Application Layer (Use Cases)
+
+**Тестируем оркестрацию генерации отчетов с моками:**
+
+```typescript
+// application/use-cases/generate-report.use-case.spec.ts
+describe('GenerateReportUseCase', () => {
+  let useCase: GenerateReportUseCase;
+  let mockPluginRegistry: jest.Mocked<PluginRegistryService>;
+  let mockJobRepository: jest.Mocked<IReportJobRepository>;
+  let mockReportQueue: jest.Mocked<Queue<GenerateReportJobData>>;
+
+  beforeEach(async () => {
+    mockPluginRegistry = { getPlugin: jest.fn() } as any;
+    mockJobRepository = { create: jest.fn() } as any;
+    mockReportQueue = { add: jest.fn() } as any;
+
+    const module = await Test.createTestingModule({
+      providers: [
+        GenerateReportUseCase,
+        { provide: PluginRegistryService, useValue: mockPluginRegistry },
+        { provide: REPORT_JOB_REPOSITORY_TOKEN, useValue: mockJobRepository },
+        { provide: getQueueToken(REPORT_QUEUE_NAME), useValue: mockReportQueue },
+      ],
+    }).compile();
+
+    useCase = module.get(GenerateReportUseCase);
+  });
+
+  it('should create job and enqueue task for known plugin', async () => {
+    const mockPlugin = { validateParams: jest.fn().mockResolvedValue({ period: 'Q1' }) };
+    mockPluginRegistry.getPlugin.mockReturnValue(mockPlugin as any);
+    mockJobRepository.create.mockResolvedValue({ id: 'job-123', status: 'pending' } as any);
+    mockReportQueue.add.mockResolvedValue({} as any);
+
+    const result = await useCase.execute({
+      reportType: 'sales-summary',
+      parameters: { period: 'Q1' },
+      format: 'xlsx',
+    });
+
+    expect(mockJobRepository.create).toHaveBeenCalledOnce();
+    expect(mockReportQueue.add).toHaveBeenCalledWith('generate', expect.objectContaining({
+      jobId: 'job-123',
+      reportType: 'sales-summary',
+    }), expect.any(Object));
+    expect(result.status).toBe('pending');
+  });
+
+  it('should throw ReportPluginNotFoundError for unknown plugin', async () => {
+    mockPluginRegistry.getPlugin.mockReturnValue(null);
+
+    await expect(
+      useCase.execute({ reportType: 'unknown', parameters: {}, format: 'xlsx' })
+    ).rejects.toThrow(ReportPluginNotFoundError);
+
+    expect(mockReportQueue.add).not.toHaveBeenCalled();
+  });
+});
+```
+
+## Integration Tests
+
+**Фокус на критические взаимодействия Report Platform:**
+
+- **Plugin + DataSource**: плагин получает реальные данные из тестовой БД / mock-сервера — проверяем, что данные правильно трансформируются в структуру отчёта
+- **ReportProcessor + Queue**: воркер берёт задачу из реального Bull (testcontainers Redis) → вызывает плагин → обновляет статус в БД; проверяем полный цикл `pending → processing → completed`
+- **FileGenerator**: генератор принимает `ReportData` → возвращает `Buffer`; проверяем что XLSX/PDF открывается и содержит ожидаемые данные
+- **API endpoints**: `POST /api/reports/generate` → `GET /api/reports/jobs/:id` → `GET /api/reports/download/:id`; проверяем HTTP-статусы и схему ответа (без полного E2E)
+- **PluginRegistry**: при старте приложения все плагины регистрируются без ошибок; `GET /api/reports` возвращает корректные метаданные двух отчётов
+
+<!-- НАСТРОЙКА: Используйте @testcontainers/redis и @testcontainers/postgresql для integration тестов -->
+
+## Моки и тестовые дублеры
+
+### Правила использования:
+
+1. **Unit тесты**: Моки для всех внешних зависимостей
+2. **Integration тесты**: Реальные зависимости внутри слоя, моки для внешних
+3. **E2E тесты**: Максимально реальная среда
+
+### Типы тестовых дублеров:
+
+- **jest.fn() / jest.Mocked\<T\>** — мок методов репозиториев, очередей, адаптеров в unit-тестах
+- **MockDataAdapter** — реализация `IDataSourceAdapter` с заранее заданными данными; используется в integration-тестах плагинов вместо реальной БД
+- **createMockReportPlugin()** — фабрика тестового плагина с `validateParams` и `generate` на `jest.fn()`; позволяет тестировать `GenerateReportUseCase` и `ReportProcessor` изолированно от конкретных плагинов
+- **Testcontainers** — реальный Redis/PostgreSQL в Docker для integration-тестов очередей и репозиториев; запускается автоматически в `beforeAll`
+
+## Покрытие кода
+
+### Минимальные требования:
+- **Доменный слой**: 95%+ (критически важная логика)
+- **Application слой**: 85%+ (оркестрация)  
+- **Infrastructure**: 70%+ (интеграционные тесты)
+- **Presentation**: 80%+ (контроллеры и валидация)

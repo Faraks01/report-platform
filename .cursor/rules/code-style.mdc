@@ -1,0 +1,313 @@
+---
+alwaysApply: false
+---
+# Кодстайл и именование
+
+Стандарты форматирования кода, именования и организации файлов.
+
+## Именование переменных и функций
+
+### Стили именования:
+- **camelCase**: переменные, функции, методы, поля классов
+- **PascalCase**: классы, интерфейсы, типы, enum values
+- **UPPER_SNAKE_CASE**: константы, environment переменные
+- **kebab-case**: имена файлов, папок, npm пакетов
+
+```typescript
+// ✅ Правильное именование
+class ReportEntity {                        // PascalCase для классов
+  private readonly _reportId: ReportId;     // camelCase + underscore prefix для приватных
+
+  async generateReport(params: GenerateReportDto): Promise<ReportJobDto> {
+    const maxRetries = 3;                   // camelCase для локальных переменных
+    return this.processReportJob(params);
+  }
+}
+
+interface IReportRepository {               // PascalCase + I prefix для интерфейсов
+  save(report: ReportEntity): Promise<void>;
+}
+
+const REDIS_CONNECTION_TIMEOUT = 5000;      // UPPER_SNAKE_CASE для констант
+
+enum ReportFormat {                         // PascalCase
+  XLSX = 'xlsx',                           // UPPER_CASE enum keys
+  PDF = 'pdf',
+}
+```
+
+### Правила для имен:
+- **Говорящие имена**: `getReportJobById` вместо `getJob`
+- **Избегайте сокращений**: `parameters` вместо `params` (кроме общепринятых)
+- **Глаголы для функций**: `create`, `get`, `validate`, `generate`
+- **Существительные для классов**: `Report`, `ReportJob`, `PluginRegistry`
+
+## Именование файлов и папок
+
+### Структура имен файлов:
+```
+// ✅ Правильное именование
+report.entity.ts                         // domain entity
+generate-report.use-case.ts              // kebab-case для составных имен
+i-report-repository.interface.ts         // интерфейс (альтернатива)
+report.repository.ts                     // или без I prefix
+reports.controller.spec.ts               // тестовый файл
+postgres-report.repository.ts            // реализация с префиксом технологии
+
+// ❌ Неправильное именование
+reportEntity.ts                          // camelCase для файлов
+GenerateReportUseCase.ts                 // PascalCase для файлов
+report_repository.ts                     // snake_case не используем
+```
+
+### Суффиксы файлов:
+- `.entity.ts` - доменные сущности
+- `.vo.ts` - value objects
+- `.use-case.ts` - use cases
+- `.plugin.ts` - плагины отчетов
+- `.adapter.ts` - адаптеры источников данных
+- `.repository.ts` - репозитории
+- `.controller.ts` - HTTP контроллеры
+- `.service.ts` - NestJS сервисы
+- `.module.ts` - NestJS модули
+- `.dto.ts` - Data Transfer Objects
+- `.spec.ts` - unit тесты
+- `.integration.spec.ts` - integration тесты
+
+<!-- НАСТРОЙКА: Адаптируйте суффиксы под ваши соглашения -->
+
+## Именование классов и интерфейсов
+
+### Классы по слоям архитектуры:
+```typescript
+// Domain Layer
+export class ReportEntity { }                     // Entity суффикс
+export class ReportId { }                         // Value Object без суффикса
+export class ReportParametersVO { }               // Value Object с VO суффиксом
+export class ReportNotFoundError extends Error { } // Error суффикс
+
+// Application Layer
+export class GenerateReportUseCase { }            // UseCase суффикс
+export interface IReportRepository { }            // I префикс + Repository
+export class ReportMapper { }                     // Mapper суффикс
+
+// Infrastructure Layer
+export class PostgresReportRepository implements IReportRepository { } // Tech префикс
+export class BullReportQueueService { }           // Service суффикс
+
+// Presentation Layer
+export class ReportsController { }               // Controller суффикс
+export interface GenerateReportRequestDto { }    // Dto суффикс
+```
+
+### Интерфейсы:
+```typescript
+// ✅ Варианты именования интерфейсов
+export interface IReportRepository { }            // I префикс (текущий стиль в проекте)
+export interface IDataSourceAdapter { }           // I префикс для адаптеров
+
+// Для типов контрактов
+export interface ReportJobDto { }                 // Dto суффикс
+export interface GenerateReportRequestDto { }     // Request + Dto
+export interface GenerateReportResponseDto { }    // Response + Dto
+```
+
+## Организация импортов
+
+### Порядок импортов:
+```typescript
+// 1. Node.js встроенные модули
+import { randomUUID } from 'crypto';
+
+// 2. Внешние библиотеки
+import { Injectable, Inject } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+
+// 3. Внутренние алиасы (@app/*)
+import { GenerateReportRequestDto } from '@app/contracts';
+import { PluginSystemModule } from '@app/plugin-system';
+
+// 4. Относительные импорты (../*, ./*)
+import { ReportEntity } from '../entities/report.entity';
+import { IReportRepository } from './report.repository.interface';
+
+// 5. Type-only импорты в конце (если есть)
+import type { ReportContext } from '../types';
+```
+
+### Правила импортов:
+- **Группировка**: пустые строки между группами
+- **Алфавитная сортировка**: внутри каждой группы
+- **Предпочитайте named imports**: `import { ReportJobDto }` вместо `import * as`
+- **Type-only imports**: `import type` для типов, используемых только в аннотациях
+
+## Комментарии и документация
+
+### JSDoc для публичных API:
+```typescript
+/**
+ * Use Case: запуск асинхронной генерации отчёта.
+ *
+ * Оркестрирует: валидирует параметры → ставит задачу в очередь → возвращает jobId.
+ * Использует только IReportRepository и IReportQueue — не знает деталей хранилища и брокера.
+ */
+@Injectable()
+export class GenerateReportUseCase {
+  /**
+   * Запустить генерацию отчёта.
+   *
+   * @param input - Тип отчёта, параметры и желаемый формат
+   * @returns Созданная задача генерации с начальным статусом `pending`
+   */
+  async execute(input: GenerateReportInput): Promise<ReportJobDto> {
+    // ...
+  }
+}
+```
+
+### Комментарии в коде:
+```typescript
+// ✅ Объясняют "почему", не "что"
+export class ReportJobVO {
+  /**
+   * completedAt проставляется и для failed-задач: нужно для расчёта
+   * времени обработки вне зависимости от исхода.
+   */
+  fail(error: string): ReportJobVO {
+    // Статус failed допускает повторный запуск через retry
+    return new ReportJobVO(this._id, this._reportId, 'failed', ...);
+  }
+}
+
+// ❌ Избегайте очевидных комментариев
+const job = await this.jobRepository.findById(jobId); // Получаем задачу
+```
+
+### TODO и FIXME:
+```typescript
+// TODO: Добавить валидацию формата выходного файла
+// FIXME: Обработать ошибку сети при недоступности data source
+// NOTE: Временное решение — mock-данные вместо реального API
+// HACK: Обходной путь для бага в ExcelJS при генерации >10k строк
+```
+
+## Константы и конфигурация
+
+### Расположение констант:
+```typescript
+// В модуле constants.ts или в начале файла
+export const REPORT_QUEUE_EVENTS = {
+  GENERATE: 'report.generate',
+  STATUS_UPDATE: 'report.statusUpdate',
+} as const;
+
+export const REPORT_REPOSITORY_TOKEN = Symbol('IReportRepository');
+
+// Магические числа выносим в константы
+const MAX_REPORT_TITLE_LENGTH = 200;
+const DEFAULT_JOB_TIMEOUT_MS = 5 * 60 * 1000; // 5 минут
+const MAX_RETRY_ATTEMPTS = 3;
+```
+
+### Environment переменные:
+```typescript
+// ✅ Значения по умолчанию и валидация
+const config = {
+  db: {
+    host: process.env.DB_HOST ?? 'localhost',
+    port: parseInt(process.env.DB_PORT ?? '5432', 10),
+  },
+  redis: {
+    host: process.env.REDIS_HOST ?? 'localhost',
+    port: parseInt(process.env.REDIS_PORT ?? '6379', 10),
+  },
+};
+
+// ❌ Прямое использование process.env
+const host = process.env.DB_HOST; // может быть undefined
+```
+
+## Обработка ошибок
+
+### Типизированные ошибки:
+```typescript
+// ✅ Специфичные классы ошибок
+export class ReportNotFoundError extends Error {
+  constructor(public readonly reportId: string) {
+    super(`Report with id ${reportId} not found`);
+    this.name = 'ReportNotFoundError';
+  }
+}
+
+// ✅ Обработка в Use Case
+try {
+  const report = await this.repository.findById(reportId);
+  if (!report) {
+    throw new ReportNotFoundError(reportId.value);
+  }
+  return report;
+} catch (error) {
+  if (error instanceof ReportNotFoundError) {
+    // Специфичная обработка
+  }
+  throw error; // Пробрасываем неизвестные ошибки
+}
+```
+
+### Логирование:
+```typescript
+// ✅ Структурированные логи
+this.logger.log('Starting report generation', {
+  reportType: input.reportType,
+  format: input.format,
+  jobId,
+});
+
+this.logger.error('Report generation failed', {
+  jobId,
+  reportType: input.reportType,
+  error: error.message,
+  stack: error.stack,
+});
+
+// ❌ Неструктурированные логи
+this.logger.log(`Generating report ${input.reportType} for job ${jobId}`);
+```
+
+## Linting и автоматизация
+
+### ESLint правила (рекомендуемые):
+```json
+{
+  "extends": [
+    "@typescript-eslint/recommended",
+    "prettier"
+  ],
+  "rules": {
+    "@typescript-eslint/explicit-function-return-type": "error",
+    "@typescript-eslint/no-explicit-any": "error",
+    "prefer-const": "error",
+    "no-var": "error"
+  }
+}
+```
+
+### Pre-commit hooks:
+```json
+{
+  "husky": {
+    "hooks": {
+      "pre-commit": "lint-staged"
+    }
+  },
+  "lint-staged": {
+    "*.{ts,tsx}": [
+      "eslint --fix",
+      "prettier --write",
+      "git add"
+    ]
+  }
+}
+```
+
+<!-- НАСТРОЙКА: Настройте линтеры и форматтеры под ваши предпочтения команды -->

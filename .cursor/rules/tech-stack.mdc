@@ -1,0 +1,100 @@
+---
+alwaysApply: false
+---
+# Технологический стек
+
+Правила и требования для основных технологий Report Platform.
+
+## Monorepo (Turborepo + pnpm)
+
+- **Turborepo**: оркестрация сборки, кэширование артефактов, параллельный запуск задач
+- **pnpm workspaces**: управление зависимостями между пакетами монорепо
+
+### Workspace-зависимости:
+```json
+// apps/backend/report-service/package.json
+{
+  "dependencies": {
+    "@report-platform/contracts": "workspace:*",
+    "@report-platform/plugin-system": "workspace:*",
+    "@report-platform/logger": "workspace:*"
+  }
+}
+```
+
+### Именование пакетов:
+- `@report-platform/contracts`
+- `@report-platform/plugin-system`
+- `@report-platform/logger`
+- `@report-platform/eslint-config`
+
+<!-- НАСТРОЙКА: Обновляйте версии Node.js по мере необходимости -->
+
+## TypeScript конфигурация
+
+### Базовые настройки (tsconfig.base.json):
+- **Target**: ES2021 
+- **Module**: CommonJS (для совместимости с NestJS)
+- **Strict режим**: Включен (`strictNullChecks`, `noImplicitAny`)
+- **Декораторы**: Включены для NestJS
+
+### Обязательные флаги:
+```json
+{
+  "compilerOptions": {
+    "target": "ES2021",
+    "module": "commonjs", 
+    "strictNullChecks": true,
+    "noImplicitAny": true,
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true
+  }
+}
+```
+
+### Path mapping:
+Используйте алиасы для imports:
+```typescript
+// ✅ Правильно
+import { UserDto } from '@app/contracts';
+import { RedisModule } from '@app/redis';
+
+// ❌ Неправильно  
+import { UserDto } from '../../../libs/contracts/src/user/user.dto';
+```
+
+## NestJS Framework
+
+- **Версия**: ^10.3.0
+- **Архитектура**: Модульная с Dependency Injection
+- **Декораторы**: Используйте для всех компонентов (@Injectable, @Controller, @Module)
+
+### Структура модулей:
+- Каждый слой архитектуры = отдельный NestJS модуль
+- DI контейнер для управления зависимостями
+- Plugin система через декораторы и рефлексию
+- Конфигурация через @nestjs/config и environment переменные
+- Асинхронная обработка через Bull/BullMQ
+
+## Redis и очереди
+
+### Основное использование:
+- **Очереди**: Bull/BullMQ для асинхронной обработки отчетов
+- **Кэш**: Кэширование метаданных плагинов и результатов
+- **Сессии**: Временное хранение состояния генерации отчетов
+
+## React Frontend
+
+### Основной стек:
+- **React**: ~19.2.5 с TypeScript
+- **Роутинг**: React Router ~7.14.1
+- **Состояние**: React Query для серверного состояния
+- **Формы**: React Hook Form с Zod валидацией
+- **UI**: Ant Design ~6.3.6
+
+## Docker и контейнеризация
+
+- **Базовый образ**: Node.js Alpine для production
+- **Multi-stage builds**: Отдельные стадии для фронтенда и бэкенда
+- **Health checks**: Для всех сервисов в docker-compose
+- **Статические файлы**: React SPA обслуживается через NestJS

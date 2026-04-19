@@ -1,0 +1,274 @@
+---
+alwaysApply: false
+---
+# Асинхронная обработка через очереди (Bull/BullMQ)
+
+Правила для работы с очередями в Report Platform, обеспечивающими асинхронную генерацию отчетов.
+
+## Философия асинхронности
+
+**Принцип**: Все отчеты генерируются в фоне для обеспечения отзывчивости UI и масштабируемости системы.
+
+### Ключевые преимущества:
+- **Отзывчивость**: UI не блокируется длительными операциями
+- **Масштабируемость**: возможность горизонтального масштабирования воркеров
+- **Надежность**: retry механизмы и обработка ошибок
+- **Мониторинг**: детальная видимость состояния задач
+- **Приоритизация**: обработка срочных отчетов в первую очередь
+
+## Конфигурация BullMQ
+
+### Модуль очереди:
+```typescript
+// infrastructure/queues/report-queue.module.ts
+@Module({
+  imports: [
+    BullModule.forRootAsync({
+      useFactory: (config: ConfigService) => ({
+        connection: {
+          host: config.get('REDIS_HOST', 'localhost'),
+          port: config.get<number>('REDIS_PORT', 6379),
+        },
+      }),
+      inject: [ConfigService],
+    }),
+    BullModule.registerQueue({
+      name: REPORT_QUEUE_NAME,
+      defaultJobOptions: {
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 2000 },
+        removeOnComplete: { count: 100 },  // Храним последние 100 завершённых
+        removeOnFail: { count: 50 },
+      },
+    }),
+  ],
+  exports: [BullModule],
+})
+export class ReportQueueModule {}
+
+export const REPORT_QUEUE_NAME = 'report-generation';
+```
+
+### Типы задач:
+```typescript
+// infrastructure/queues/report-queue.types.ts
+export interface GenerateReportJobData {
+  jobId: string;
+  reportType: string;
+  parameters: Record<string, unknown>;
+  format: 'xlsx' | 'pdf';
+  requestedAt: string; // ISO string — сериализуется через JSON
+}
+```
+
+## Постановка задачи в очередь
+
+### Use Case — создание job и постановка в очередь:
+```typescript
+// application/use-cases/generate-report.use-case.ts
+@Injectable()
+export class GenerateReportUseCase {
+  constructor(
+    @InjectQueue(REPORT_QUEUE_NAME)
+    private readonly reportQueue: Queue<GenerateReportJobData>,
+    private readonly jobRepository: IReportJobRepository,
+    private readonly pluginRegistry: PluginRegistryService,
+  ) {}
+
+  async execute(input: GenerateReportInput): Promise<ReportJobDto> {
+    // 1. Проверяем, что плагин существует — fail-fast до постановки в очередь
+    const plugin = this.pluginRegistry.getPlugin(input.reportType);
+    if (!plugin) {
+      throw new ReportPluginNotFoundError(input.reportType);
+    }
+
+    // 2. Валидируем параметры до постановки в очередь
+    const validatedParams = await plugin.validateParams(input.parameters);
+
+    // 3. Создаём запись job в БД со статусом pending
+    const job = await this.jobRepository.create({
+      reportType: input.reportType,
+      parameters: validatedParams,
+      format: input.format,
+    });
+
+    // 4. Ставим задачу в очередь
+    await this.reportQueue.add(
+      'generate',
+      {
+        jobId: job.id,
+        reportType: input.reportType,
+        parameters: validatedParams,
+        format: input.format,
+        requestedAt: new Date().toISOString(),
+      },
+      { jobId: job.id }, // Используем наш jobId как Bull jobId для трассировки
+    );
+
+    return job;
+  }
+}
+```
+
+## Processor — обработчик задач
+
+### Основной процессор:
+```typescript
+// infrastructure/queues/report.processor.ts
+@Processor(REPORT_QUEUE_NAME)
+export class ReportProcessor extends WorkerHost {
+  private readonly logger = new Logger(ReportProcessor.name);
+
+  constructor(
+    private readonly pluginRegistry: PluginRegistryService,
+    private readonly fileGenerators: FileGeneratorRegistry,
+    private readonly jobRepository: IReportJobRepository,
+    private readonly fileStorage: IFileStorage,
+  ) {
+    super();
+  }
+
+  async process(job: Job<GenerateReportJobData>): Promise<void> {
+    const { jobId, reportType, parameters, format } = job.data;
+
+    this.logger.log('Processing report job', { jobId, reportType });
+
+    try {
+      // 1. Обновляем статус → processing
+      await this.jobRepository.updateStatus(jobId, 'processing');
+      await job.updateProgress(0);
+
+      // 2. Получаем плагин и генерируем данные
+      const plugin = this.pluginRegistry.getPlugin(reportType);
+      if (!plugin) throw new ReportPluginNotFoundError(reportType);
+
+      const reportData = await plugin.generate(parameters, {
+        jobId,
+        format,
+        startTime: new Date(),
+      });
+
+      await job.updateProgress(60);
+
+      // 3. Генерируем файл нужного формата
+      const fileGenerator = this.fileGenerators.getGenerator(format);
+      const fileBuffer = await fileGenerator.generate(reportData);
+
+      await job.updateProgress(85);
+
+      // 4. Сохраняем файл
+      const downloadUrl = await this.fileStorage.save(jobId, format, fileBuffer);
+
+      // 5. Обновляем статус → completed
+      await this.jobRepository.complete(jobId, {
+        downloadUrl,
+        fileSize: fileBuffer.length,
+      });
+
+      await job.updateProgress(100);
+
+      this.logger.log('Report job completed', { jobId, downloadUrl });
+
+    } catch (error) {
+      this.logger.error('Report job failed', { jobId, error: error.message });
+
+      await this.jobRepository.fail(jobId, error.message);
+
+      // Пробрасываем ошибку — BullMQ применит retry-политику
+      throw error;
+    }
+  }
+}
+```
+
+## Статусы задач
+
+```typescript
+export type ReportJobStatus =
+  | 'pending'      // Задача создана, ожидает очереди
+  | 'processing'   // Воркер взял задачу, идёт генерация
+  | 'completed'    // Файл готов, доступен для скачивания
+  | 'failed';      // Ошибка генерации (после всех retry)
+```
+
+### Схема переходов:
+```
+pending → processing → completed
+                    ↘ failed
+```
+
+Состояния `retrying` и `cancelled` — **намеренно не реализованы** в прототипе.
+Добавить для продакшена (см. ARCHITECTURE.md).
+
+## Получение статуса и прогресса
+
+### API-контроллер использует только jobRepository — не Bull напрямую:
+```typescript
+// presentation/http/reports.controller.ts
+@Get('jobs/:jobId')
+async getJobStatus(@Param('jobId') jobId: string): Promise<ReportJobDto> {
+  const job = await this.getJobStatusUseCase.execute(jobId);
+  if (!job) throw new NotFoundException(`Job ${jobId} not found`);
+  return job;
+}
+```
+
+```typescript
+// application/use-cases/get-job-status.use-case.ts
+@Injectable()
+export class GetJobStatusUseCase {
+  constructor(private readonly jobRepository: IReportJobRepository) {}
+
+  async execute(jobId: string): Promise<ReportJobDto | null> {
+    return this.jobRepository.findById(jobId);
+  }
+}
+```
+
+> **Почему не читаем статус из Bull напрямую?**
+> Bull хранит метаданные задач в Redis с TTL. После удаления задачи Bull статус недоступен.
+> Хранение статуса в БД даёт постоянную историю запусков, независимую от Redis.
+
+## Retry-логика
+
+### Конфигурация retry в defaultJobOptions (см. выше):
+- **3 попытки** с экспоненциальной задержкой (2s → 4s → 8s)
+- После исчерпания попыток — статус `failed` в БД
+
+### Различение ошибок в processor:
+```typescript
+// Ошибки, которые не нужно ретраить (сразу failed)
+if (error instanceof ReportPluginNotFoundError ||
+    error instanceof InvalidReportParametersError) {
+  await this.jobRepository.fail(jobId, error.message);
+  return; // Не бросаем — Bull не будет ретраить
+}
+
+// Временные ошибки (сеть, БД) — бросаем, Bull применит retry
+throw error;
+```
+
+## Мониторинг очереди
+
+### Bull Board (опционально для прототипа):
+```typescript
+// presentation/http/bull-board.setup.ts
+import { createBullBoard } from '@bull-board/api';
+import { BullMQAdapter } from '@bull-board/api/bullMQAdapter';
+import { ExpressAdapter } from '@bull-board/express';
+
+export function setupBullBoard(app: INestApplication, queue: Queue) {
+  const serverAdapter = new ExpressAdapter();
+  serverAdapter.setBasePath('/admin/queues');
+
+  createBullBoard({
+    queues: [new BullMQAdapter(queue)],
+    serverAdapter,
+  });
+
+  app.use('/admin/queues', serverAdapter.getRouter());
+}
+```
+
+<!-- PROTOTYPE: Bull Board даёт UI для просмотра задач без дополнительного кода -->
+<!-- PRODUCTION: Добавить метрики (Prometheus), алерты на failed jobs, приоритизацию задач -->

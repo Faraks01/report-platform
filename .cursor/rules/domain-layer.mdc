@@ -1,0 +1,723 @@
+---
+alwaysApply: false
+---
+# Доменный слой (Domain Layer)
+
+Правила для проектирования доменных объектов в Clean Architecture.
+
+## Структура доменного слоя
+
+```
+src/domain/
+├── entities/            # Основные бизнес-сущности с идентичностью
+├── value-objects/       # Неизменяемые объекты-значения  
+├── exceptions/          # Доменные исключения
+├── services/           # Доменные сервисы (если нужны)
+└── events/             # Доменные события (если используются)
+```
+
+<!-- НАСТРОЙКА: Добавьте aggregates/ если используете DDD Aggregates -->
+
+## Entities (Сущности)
+
+Объекты с **идентичностью** и **жизненным циклом**.
+
+### Правила проектирования:
+```typescript
+export class ResumeEntity {
+  // ✅ Приватный конструктор - создание через фабричные методы
+  private constructor(
+    private readonly _id: ResumeId,           // Идентичность
+    private readonly _title: string,
+    private readonly _contact: ResumeContactVO,
+    // ... другие поля
+  ) {}
+
+  // ✅ Фабричные методы для восстановления из БД
+  static reconstitute(props: {
+    id: string;
+    title: string; 
+    // ...
+  }): ResumeEntity {
+    return new ResumeEntity(
+      ResumeId.fromString(props.id),
+      props.title.trim(),
+      // ...
+    );
+  }
+
+  // ✅ Фабричные методы для создания новых объектов
+  static fromPlainText(plainText: string, options: { title: string }): ResumeEntity {
+    // Валидация и создание
+    return new ResumeEntity(
+      ResumeId.generate(),
+      // ...
+    );
+  }
+
+  // ✅ Бизнес-методы
+  matchesKeyword(keyword: string): boolean {
+    // бизнес-логика поиска
+  }
+
+  // ✅ Геттеры для доступа к данным
+  get id(): ResumeId { return this._id; }
+  get title(): string { return this._title; }
+}
+```
+
+### Принципы:
+- **Инкапсуляция**: все поля приватные с геттерами
+- **Неизменяемость**: readonly поля, новые объекты при изменениях
+- **Фабричные методы**: `reconstitute()` из БД, `create()` для новых
+- **Валидация**: в конструкторе или фабричных методах
+- **Бизнес-логика**: методы, отражающие доменные операции
+
+<!-- НАСТРОЙКА: Если используете мутабельные entities, определите правила изменения состояния -->
+
+## Value Objects (Объекты-значения)
+
+Неизменяемые объекты без идентичности, **определяемые значением**.
+
+### Правила проектирования:
+```typescript
+export class ResumeId {
+  // ✅ Приватное значение
+  private readonly _value: string;
+
+  // ✅ Приватный конструктор  
+  private constructor(value: string) {
+    if (!value?.trim()) throw new Error('ResumeId cannot be empty');
+    this._value = value;
+  }
+
+  // ✅ Статические фабрики
+  static generate(): ResumeId {
+    return new ResumeId(randomUUID());
+  }
+
+  static fromString(value: string): ResumeId {
+    return new ResumeId(value);
+  }
+
+  // ✅ Доступ к значению
+  get value(): string {
+    return this._value;
+  }
+
+  // ✅ Сравнение по значению
+  equals(other: ResumeId): boolean {
+    return this._value === other._value;
+  }
+
+  // ✅ Сериализация
+  toString(): string {
+    return this._value;
+  }
+}
+```
+
+### Принципы Value Objects:
+- **Неизменяемость**: readonly поля, объект создается один раз
+- **Равенство по значению**: метод `equals()`
+- **Валидация**: в конструкторе, исключения при недопустимых значениях
+- **Сериализация**: методы `toString()`, `toJSON()` при необходимости
+- **Статические фабрики**: для разных способов создания
+
+### Сложные Value Objects:
+```typescript
+export class WorkExperienceVO {
+  private constructor(
+    private readonly _company: WorkCompanyVO,      // Композиция VO
+    private readonly _period: EmploymentPeriodVO,   // Композиция VO  
+    private readonly _positionTitle: string,
+    private readonly _stack: readonly Skill[],     // Коллекция VO
+  ) {}
+
+  static create(props: {
+    company: WorkCompanyVO;
+    period: EmploymentPeriodVO;
+    positionTitle: string;
+    stack: readonly Skill[];
+  }): WorkExperienceVO {
+    return new WorkExperienceVO(
+      props.company,
+      props.period,
+      nonEmpty(props.positionTitle, 'WorkExperience.positionTitle'), // Валидация
+      Object.freeze([...props.stack]) as readonly Skill[],           // Неизменяемость коллекции
+    );
+  }
+}
+```
+
+## Доменные примитивы (Domain Primitives)
+
+Переиспользуемые Value Objects в `libs/domain-primitives/`:
+
+```typescript
+// ✅ Примитив с валидацией и типобезопасностью
+export class Skill {
+  private constructor(
+    private readonly _name: string,
+    private readonly _grade: SkillGrade,          // Enum или union type
+    private readonly _complexityDescription: string | null,
+  ) {}
+
+  static create(props: {
+    name: string;
+    grade: SkillGrade;  
+    complexityDescription?: string | null;
+  }): Skill {
+    return new Skill(
+      normalizeNonEmpty(props.name, 'Skill.name'),    // Утилита валидации
+      props.grade,
+      normalizeOptionalDescription(props.complexityDescription),
+    );
+  }
+
+  // ✅ Восстановление из внешних данных (БД, API)
+  static reconstitute(props: {
+    name: string;
+    grade: string;                    // Строка из внешнего источника
+    complexityDescription?: string | null;
+  }): Skill {
+    if (!isSkillGrade(props.grade)) { // Type guard
+      throw new Error(`Skill: invalid grade "${props.grade}"`);
+    }
+    return Skill.create({ ...props, grade: props.grade });
+  }
+}
+```
+
+### Расположение примитивов:
+- `libs/domain-primitives/` - для переиспользования между сервисами
+- `src/domain/value-objects/` - специфичные для конкретного сервиса
+
+<!-- НАСТРОЙКА: Определите критерии для размещения в shared vs service-specific -->
+
+## Доменные исключения
+
+Специализированные ошибки для бизнес-правил:
+
+```typescript
+// ✅ Наследование от Error
+export class ResumeNotFoundError extends Error {
+  constructor(
+    public readonly resumeId: string,
+    message?: string
+  ) {
+    super(message ?? `Resume with id ${resumeId} not found`);
+    this.name = 'ResumeNotFoundError';
+  }
+}
+
+// ✅ Доменные ошибки валидации
+export class InvalidResumeError extends Error {
+  constructor(
+    public readonly field: string,
+    public readonly value: unknown,
+    message?: string
+  ) {
+    super(message ?? `Invalid resume field ${field}: ${value}`);
+    this.name = 'InvalidResumeError';
+  }
+}
+```
+
+### Принципы исключений:
+- **Наследование от Error**
+- **Говорящие имена**: отражают доменную проблему
+- **Контекст**: дополнительные поля для диагностики
+- **Сообщения**: понятные для разработчиков
+
+## Утилиты валидации
+
+Переиспользуемые функции для проверки инвариантов:
+
+```typescript
+// ✅ Общие валидаторы
+function nonEmpty(value: string, field: string): string {
+  const t = value.trim();
+  if (!t) throw new Error(`${field} cannot be empty`);
+  return t;
+}
+
+function normalizeOptionalDescription(value: string | null | undefined): string | null {
+  if (value === undefined || value === null) return null;
+  const t = value.trim();
+  return t.length > 0 ? t : null;
+}
+
+// ✅ Type guards
+function isSkillGrade(value: string): value is SkillGrade {
+  return ['junior', 'middle', 'senior', 'lead'].includes(value);
+}
+```
+
+## Композиция объектов
+
+### В Entities:
+```typescript
+export class ResumeEntity {
+  private constructor(
+    private readonly _id: ResumeId,                    // Value Object ID
+    private readonly _contact: ResumeContactVO,        // Сложный Value Object
+    private readonly _workExperiences: readonly WorkExperienceVO[], // Коллекция VO
+    private readonly _educations: readonly EducationVO[],           // Коллекция VO
+  ) {}
+}
+```
+
+### В Value Objects:
+```typescript  
+export class ResumeContactVO {
+  private constructor(
+    private readonly _fullName: string,
+    private readonly _feedbackContacts: readonly ResumeFeedbackContactVO[], // Коллекция VO
+  ) {}
+}
+```
+
+### Принципы композиции:
+- **Readonly коллекции**: `readonly T[]` вместо `T[]`
+- **Immutable копии**: `Object.freeze([...array])` для массивов
+- **Валидация границ**: проверки на уровне композиции
+
+<!-- НАСТРОЙКА: Если используете библиотеки иммутабельности (Immutable.js), адаптируйте правила -->
+
+## Report Platform доменные объекты
+
+Специфичные для Report Platform доменные объекты и их паттерны.
+
+### Report Entity - основная сущность отчета:
+```typescript
+export class ReportEntity {
+  private constructor(
+    private readonly _id: ReportId,
+    private readonly _type: string,               // Тип плагина отчета
+    private readonly _title: string,
+    private readonly _parameters: ReportParametersVO,
+    private readonly _metadata: ReportMetadataVO,
+    private readonly _createdAt: Date,
+    private readonly _createdBy: UserId,
+  ) {}
+
+  static create(props: {
+    type: string;
+    title: string;
+    parameters: Record<string, any>;
+    createdBy: string;
+  }): ReportEntity {
+    return new ReportEntity(
+      ReportId.generate(),
+      validateReportType(props.type),
+      validateTitle(props.title),
+      ReportParametersVO.create(props.parameters),
+      ReportMetadataVO.create({ estimatedDuration: null, tags: [] }),
+      new Date(),
+      UserId.fromString(props.createdBy)
+    );
+  }
+
+  static reconstitute(props: {
+    id: string;
+    type: string;
+    title: string;
+    parameters: Record<string, any>;
+    metadata: {
+      estimatedDuration?: number;
+      tags: string[];
+      description?: string;
+    };
+    createdAt: Date;
+    createdBy: string;
+  }): ReportEntity {
+    return new ReportEntity(
+      ReportId.fromString(props.id),
+      props.type,
+      props.title,
+      ReportParametersVO.reconstitute(props.parameters),
+      ReportMetadataVO.reconstitute(props.metadata),
+      props.createdAt,
+      UserId.fromString(props.createdBy)
+    );
+  }
+
+  // Бизнес-методы
+  canBeAccessedBy(userId: UserId): boolean {
+    return this._createdBy.equals(userId); // Простая проверка владельца
+  }
+
+  isExpired(maxAge: number = 7 * 24 * 60 * 60 * 1000): boolean {
+    return Date.now() - this._createdAt.getTime() > maxAge;
+  }
+
+  // Геттеры
+  get id(): ReportId { return this._id; }
+  get type(): string { return this._type; }
+  get title(): string { return this._title; }
+  get parameters(): ReportParametersVO { return this._parameters; }
+  get metadata(): ReportMetadataVO { return this._metadata; }
+  get createdAt(): Date { return this._createdAt; }
+  get createdBy(): UserId { return this._createdBy; }
+}
+```
+
+### ReportJob Value Object - задача генерации:
+```typescript
+export type ReportJobStatus = 
+  | 'pending' 
+  | 'processing' 
+  | 'file_processing'
+  | 'completed' 
+  | 'failed' 
+  | 'cancelled'
+  | 'retrying';
+
+export class ReportJobVO {
+  private constructor(
+    private readonly _id: ReportJobId,
+    private readonly _reportId: ReportId,
+    private readonly _status: ReportJobStatus,
+    private readonly _progress: number,
+    private readonly _format: ReportFormat,
+    private readonly _createdAt: Date,
+    private readonly _startedAt?: Date,
+    private readonly _completedAt?: Date,
+    private readonly _error?: string,
+    private readonly _downloadUrl?: string,
+    private readonly _fileSize?: number
+  ) {}
+
+  static create(props: {
+    reportId: ReportId;
+    format: ReportFormat;
+  }): ReportJobVO {
+    return new ReportJobVO(
+      ReportJobId.generate(),
+      props.reportId,
+      'pending',
+      0,
+      props.format,
+      new Date()
+    );
+  }
+
+  // Методы изменения состояния (возвращают новый объект)
+  startProcessing(): ReportJobVO {
+    if (this._status !== 'pending') {
+      throw new InvalidJobStateTransitionError(this._status, 'processing');
+    }
+
+    return new ReportJobVO(
+      this._id,
+      this._reportId,
+      'processing',
+      0,
+      this._format,
+      this._createdAt,
+      new Date(), // startedAt
+      this._completedAt,
+      this._error,
+      this._downloadUrl,
+      this._fileSize
+    );
+  }
+
+  updateProgress(progress: number): ReportJobVO {
+    if (progress < 0 || progress > 100) {
+      throw new Error('Progress must be between 0 and 100');
+    }
+
+    return new ReportJobVO(
+      this._id,
+      this._reportId,
+      this._status,
+      progress,
+      this._format,
+      this._createdAt,
+      this._startedAt,
+      this._completedAt,
+      this._error,
+      this._downloadUrl,
+      this._fileSize
+    );
+  }
+
+  complete(downloadUrl: string, fileSize: number): ReportJobVO {
+    if (!['processing', 'file_processing'].includes(this._status)) {
+      throw new InvalidJobStateTransitionError(this._status, 'completed');
+    }
+
+    return new ReportJobVO(
+      this._id,
+      this._reportId,
+      'completed',
+      100,
+      this._format,
+      this._createdAt,
+      this._startedAt,
+      new Date(), // completedAt
+      undefined,  // clear error
+      downloadUrl,
+      fileSize
+    );
+  }
+
+  fail(error: string): ReportJobVO {
+    return new ReportJobVO(
+      this._id,
+      this._reportId,
+      'failed',
+      this._progress,
+      this._format,
+      this._createdAt,
+      this._startedAt,
+      new Date(), // completedAt for failed job
+      error,
+      this._downloadUrl,
+      this._fileSize
+    );
+  }
+
+  // Бизнес-методы
+  isInProgress(): boolean {
+    return ['processing', 'file_processing'].includes(this._status);
+  }
+
+  isCompleted(): boolean {
+    return this._status === 'completed';
+  }
+
+  canBeRetried(): boolean {
+    return this._status === 'failed';
+  }
+
+  getDuration(): number | null {
+    if (!this._startedAt) return null;
+    const endTime = this._completedAt || new Date();
+    return endTime.getTime() - this._startedAt.getTime();
+  }
+
+  // Геттеры
+  get id(): ReportJobId { return this._id; }
+  get reportId(): ReportId { return this._reportId; }
+  get status(): ReportJobStatus { return this._status; }
+  get progress(): number { return this._progress; }
+  get format(): ReportFormat { return this._format; }
+  get createdAt(): Date { return this._createdAt; }
+  get startedAt(): Date | undefined { return this._startedAt; }
+  get completedAt(): Date | undefined { return this._completedAt; }
+  get error(): string | undefined { return this._error; }
+  get downloadUrl(): string | undefined { return this._downloadUrl; }
+  get fileSize(): number | undefined { return this._fileSize; }
+}
+```
+
+### DataSource Value Objects:
+```typescript
+// Канонические типы живут в @app/contracts — не переопределяйте здесь
+import type { DataSourceType } from '@app/contracts';
+// DataSourceType = 'database' | 'external-api' | 'file' | 'mock'  (см. plugin-architecture.mdc)
+
+export class DataSourceConfigVO {
+  private constructor(
+    private readonly _type: DataSourceType,
+    private readonly _name: string,
+    private readonly _connectionString: string,
+    private readonly _credentials?: CredentialsVO,
+    private readonly _timeout?: number,
+    private readonly _retryConfig?: RetryConfigVO
+  ) {}
+
+  static create(props: {
+    type: DataSourceType;
+    name: string;
+    connectionString: string;
+    credentials?: {
+      username?: string;
+      password?: string;
+      apiKey?: string;
+    };
+    timeout?: number;
+    retryConfig?: {
+      maxRetries: number;
+      delayMs: number;
+    };
+  }): DataSourceConfigVO {
+    return new DataSourceConfigVO(
+      props.type,
+      validateDataSourceName(props.name),
+      props.connectionString,
+      props.credentials ? CredentialsVO.create(props.credentials) : undefined,
+      props.timeout || 30000,
+      props.retryConfig ? RetryConfigVO.create(props.retryConfig) : undefined
+    );
+  }
+
+  get type(): DataSourceType { return this._type; }
+  get name(): string { return this._name; }
+  get connectionString(): string { return this._connectionString; }
+  get credentials(): CredentialsVO | undefined { return this._credentials; }
+  get timeout(): number | undefined { return this._timeout; }
+  get retryConfig(): RetryConfigVO | undefined { return this._retryConfig; }
+}
+
+export class DataQueryVO {
+  private constructor(
+    private readonly _type: 'sql' | 'rest' | 'graphql' | 'file',
+    private readonly _query: string,
+    private readonly _parameters: readonly unknown[],
+    private readonly _timeout?: number
+  ) {}
+
+  static createSql(query: string, parameters: unknown[] = []): DataQueryVO {
+    return new DataQueryVO('sql', query, Object.freeze([...parameters]));
+  }
+
+  static createRest(endpoint: string, params?: Record<string, any>): DataQueryVO {
+    return new DataQueryVO('rest', endpoint, params ? [params] : []);
+  }
+
+  get type(): string { return this._type; }
+  get query(): string { return this._query; }
+  get parameters(): readonly unknown[] { return this._parameters; }
+  get timeout(): number | undefined { return this._timeout; }
+}
+```
+
+### FileOutput Value Objects:
+```typescript
+// Канонические типы живут в @app/contracts — не переопределяйте здесь
+import type { ReportFormat } from '@app/contracts';
+// ReportFormat = 'xlsx' | 'pdf' | 'csv' | 'json'  (см. plugin-architecture.mdc)
+
+export class ReportFileVO {
+  private constructor(
+    private readonly _format: ReportFormat,
+    private readonly _filename: string,
+    private readonly _buffer: Buffer,
+    private readonly _mimeType: string,
+    private readonly _size: number,
+    private readonly _generatedAt: Date
+  ) {}
+
+  static create(props: {
+    format: ReportFormat;
+    filename: string;
+    buffer: Buffer;
+  }): ReportFileVO {
+    const mimeType = getMimeTypeForFormat(props.format);
+    
+    return new ReportFileVO(
+      props.format,
+      validateFilename(props.filename),
+      props.buffer,
+      mimeType,
+      props.buffer.length,
+      new Date()
+    );
+  }
+
+  // Бизнес-методы
+  isExpired(maxAge: number = 24 * 60 * 60 * 1000): boolean {
+    return Date.now() - this._generatedAt.getTime() > maxAge;
+  }
+
+  getSizeInMB(): number {
+    return this._size / (1024 * 1024);
+  }
+
+  getDownloadHeaders(): Record<string, string> {
+    return {
+      'Content-Type': this._mimeType,
+      'Content-Disposition': `attachment; filename="${this._filename}"`,
+      'Content-Length': this._size.toString(),
+    };
+  }
+
+  // Геттеры
+  get format(): ReportFormat { return this._format; }
+  get filename(): string { return this._filename; }
+  get buffer(): Buffer { return this._buffer; }
+  get mimeType(): string { return this._mimeType; }
+  get size(): number { return this._size; }
+  get generatedAt(): Date { return this._generatedAt; }
+}
+
+function getMimeTypeForFormat(format: ReportFormat): string {
+  const mimeTypes = {
+    'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'pdf': 'application/pdf',
+    'csv': 'text/csv',
+    'json': 'application/json'
+  };
+  return mimeTypes[format];
+}
+```
+
+### Report Platform Domain Errors:
+```typescript
+export class ReportNotFoundError extends Error {
+  constructor(public readonly reportId: string) {
+    super(`Report with id ${reportId} not found`);
+    this.name = 'ReportNotFoundError';
+  }
+}
+
+export class ReportJobNotFoundError extends Error {
+  constructor(public readonly jobId: string) {
+    super(`Report job with id ${jobId} not found`);
+    this.name = 'ReportJobNotFoundError';
+  }
+}
+
+export class InvalidJobStateTransitionError extends Error {
+  constructor(
+    public readonly currentState: ReportJobStatus,
+    public readonly targetState: ReportJobStatus
+  ) {
+    super(`Invalid job state transition from ${currentState} to ${targetState}`);
+    this.name = 'InvalidJobStateTransitionError';
+  }
+}
+
+export class ReportGenerationError extends Error {
+  constructor(
+    public readonly reportType: string,
+    public readonly originalError: Error
+  ) {
+    super(`Failed to generate report of type ${reportType}: ${originalError.message}`);
+    this.name = 'ReportGenerationError';
+  }
+}
+
+export class DataSourceError extends Error {
+  constructor(
+    public readonly dataSourceName: string,
+    public readonly originalError: Error
+  ) {
+    super(`Data source ${dataSourceName} error: ${originalError.message}`);
+    this.name = 'DataSourceError';
+  }
+}
+```
+
+## Рекомендации по именованию
+
+### Entities:
+- **Суффикс Entity**: `ResumeEntity`, `UserEntity`
+- **Доменные термины**: названия из предметной области
+
+### Value Objects:
+- **Суффикс VO**: `ResumeContactVO`, `DateRangeVO`  
+- **Или без суффикса**: `ResumeId`, `Email`, `PhoneNumber`
+
+### Методы:
+- **Фабрики**: `create()`, `reconstitute()`, `fromString()`, `generate()`
+- **Бизнес-операции**: `matches()`, `isExpired()`, `contains()`
+- **Доступ**: геттеры без префикса `get`
+
+### Поля:
+- **Приватные с underscore**: `private readonly _value`
+- **Геттеры без underscore**: `get value()`

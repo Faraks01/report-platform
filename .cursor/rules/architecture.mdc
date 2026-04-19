@@ -1,0 +1,322 @@
+---
+alwaysApply: false
+---
+# Архитектурные правила
+
+Правила для поддержания Clean Architecture в Report Platform. Проект организован как **Turborepo-монорепозиторий** с микросервисным бэкендом.
+
+## Report Platform архитектура
+
+**Цель**: Платформа для быстрого создания и генерации отчетов (от идеи до продакшена за 1 день).
+
+### Основные принципы:
+- **Plugin-based расширяемость**: новые отчеты добавляются как плагины с декораторами
+- **Асинхронная генерация**: все отчеты генерируются в фоновых задачах через очереди
+- **Множественные форматы**: поддержка XLSX, PDF и будущих форматов через единый интерфейс
+- **Разнообразные источники данных**: БД, внешние API, файлы через адаптеры
+
+## Структура монорепозитория
+
+```
+report-platform/
+├── turbo.json                 # Turborepo pipeline (build, dev, lint, test)
+├── package.json               # Root workspace (pnpm workspaces)
+├── docker-compose.yml
+├── apps/
+│   ├── backend/
+│   │   ├── api-gateway/       # HTTP API, маршрутизация, раздача React SPA
+│   │   ├── report-service/    # Генерация отчётов, plugin система, очередь
+│   │   └── file-service/      # Генерация и хранение XLSX/PDF файлов
+│   └── frontend/
+│       └── web/               # React SPA (TypeScript)
+└── libs/
+    ├── contracts/             # Shared TypeScript типы и DTO
+    ├── eslint-config/         # Shared ESLint конфигурация
+    ├── logger/                # Shared structured logger
+    └── plugin-system/         # Декораторы и интерфейсы плагинов
+```
+
+### Взаимодействие сервисов:
+
+```mermaid
+graph TB
+    Client["React Frontend\n(apps/frontend/web)"] --> Gateway["API Gateway\n(apps/backend/api-gateway)"]
+    Gateway --> Reports["Report Service\n(apps/backend/report-service)"]
+    Gateway --> Files["File Service\n(apps/backend/file-service)"]
+    Reports --> Queue[BullMQ Queue]
+    Reports --> DataSources[Data Sources]
+    Queue --> Redis[(Redis)]
+    Files --> Storage[File Storage]
+
+    subgraph "libs/plugin-system"
+        Reports --> PluginRegistry[Plugin Registry]
+        PluginRegistry --> Report1[Report Plugin 1]
+        PluginRegistry --> Report2[Report Plugin 2]
+    end
+```
+
+<!-- НАСТРОЙКА: При добавлении нового сервиса обновите схему, структуру и docker-compose -->
+
+## Turborepo pipeline
+
+```json
+// turbo.json
+{
+  "$schema": "https://turbo.build/schema.json",
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true
+    },
+    "lint": {
+      "dependsOn": ["^build"]
+    },
+    "test": {
+      "dependsOn": ["^build"],
+      "outputs": ["coverage/**"]
+    }
+  }
+}
+```
+
+### Ключевые команды:
+```bash
+pnpm turbo build                          # Сборка всех пакетов с кэшем
+pnpm turbo dev                            # Запуск всех сервисов в dev-режиме
+pnpm turbo lint --filter=./apps/...       # Линт только apps/
+pnpm turbo build --filter=report-service  # Сборка одного сервиса
+```
+
+### Правила зависимостей в монорепо:
+- `apps/*` могут зависеть от `libs/*`, но **не друг от друга**
+- `libs/*` могут зависеть только от других `libs/*`
+- Межсервисное взаимодействие — только через HTTP API (через api-gateway)
+
+<!-- НАСТРОЙКА: При добавлении нового пакета зарегистрируйте его в pnpm workspaces -->
+
+## Clean Architecture слои
+
+Каждый сервис следует Clean Architecture с адаптацией под Report Platform:
+
+```
+src/
+├── domain/              # Доменный слой (Report, ReportJob, DataSource)
+├── application/         # Слой приложения (use cases, ports)
+│   ├── use-cases/      # Генерация отчетов, управление задачами
+│   ├── ports/          # Интерфейсы
+│   │   ├── inbound/    # API контракты (CreateReportUseCase)
+│   │   └── outbound/   # Репозитории, очереди, файловые системы
+│   ├── plugins/        # Система плагинов отчетов
+│   └── mappers/        # Преобразователи данных
+├── infrastructure/     # Инфраструктурный слой
+│   ├── repositories/   # Хранение метаданных отчетов
+│   ├── queues/         # Bull/BullMQ конфигурация
+│   ├── data-sources/   # Адаптеры для БД, API, файлов
+│   └── file-generators/ # XLSX, PDF генераторы
+├── presentation/       # Слой представления
+│   ├── http/          # REST API контроллеры
+│   ├── dto/           # API контракты
+│   └── frontend/      # React SPA (для api-gateway)
+└── main.ts            # Точка входа
+```
+
+### Правила зависимостей:
+- **Domain** не зависит ни от чего (чистые бизнес-правила отчетов)
+- **Application** зависит только от Domain (оркестрация генерации)
+- **Infrastructure** зависит от Application и Domain (реализация адаптеров)
+- **Presentation** зависит от Application и Domain (HTTP API + React UI)
+- **Plugins** регистрируются в Application слое через декораторы
+
+<!-- НАСТРОЙКА: Добавьте специализированные слои для конкретных типов отчетов -->
+
+## Plugin-based архитектура отчетов
+
+Ключевая особенность Report Platform - возможность быстро добавлять новые отчеты через систему плагинов.
+
+### Регистрация плагинов:
+```typescript
+@ReportPlugin({
+  name: 'sales-summary',
+  displayName: 'Sales Summary Report',
+  formats: ['xlsx', 'pdf'],
+  parameters: SalesSummaryParamsSchema,
+  dataSources: ['database', 'external-api']
+})
+export class SalesSummaryReport implements IReportGenerator {
+  async generate(params: SalesSummaryParams, context: ReportContext): Promise<ReportResult> {
+    // 1. Получение данных через адаптеры
+    // 2. Трансформация и агрегация  
+    // 3. Генерация в нужном формате
+  }
+}
+```
+
+### Plugin Registry:
+- **Автоматическое сканирование**: плагины находятся при запуске приложения
+- **Валидация параметров**: схемы Joi/Zod для входных данных
+- **Метаданные**: описание, форматы, источники данных
+- **Жизненный цикл**: инициализация → валидация → генерация → очистка
+
+## Асинхронная обработка через очереди
+
+Все отчеты генерируются асинхронно для обеспечения отзывчивости UI.
+
+Детали реализации Bull/BullMQ, конфигурация, processor и retry-логика — см. **`queue-processing.mdc`**.
+
+### Статусы задач:
+- `pending` — задача создана, ожидает воркера
+- `processing` — генерация в процессе
+- `completed` — отчёт готов для скачивания
+- `failed` — ошибка после всех retry
+
+## Модульная структура NestJS
+
+### Структура модулей:
+```typescript
+@Module({
+  imports: [
+    // Core modules
+    ApplicationModule,    // Use Cases + Plugin Registry
+    InfrastructureModule, // Queues + Repositories + Data Sources
+    PresentationModule,   // HTTP API + React Frontend
+    
+    // Report Platform specific
+    PluginModule,        // Автоматическая регистрация плагинов
+    QueueModule,         // Bull/BullMQ конфигурация
+    FileGenerationModule, // XLSX/PDF генераторы
+  ],
+})
+export class ReportPlatformModule {}
+```
+
+## API контракты и типизация
+
+### REST API структура:
+```typescript
+// Управление отчетами
+GET    /api/reports              # Список доступных типов отчетов
+POST   /api/reports/generate     # Запуск генерации отчета
+GET    /api/reports/jobs/:jobId  # Статус задачи генерации
+GET    /api/reports/download/:jobId # Скачивание готового отчета
+GET    /api/reports/jobs         # История запусков пользователя
+
+// Метаданные
+GET    /api/reports/:type/schema # Схема параметров для типа отчета
+GET    /api/data-sources         # Доступные источники данных
+```
+
+### TypeScript контракты:
+```typescript
+// libs/contracts/src/reports/
+export interface ReportGenerationRequest {
+  reportType: string;
+  parameters: Record<string, any>;
+  format: 'xlsx' | 'pdf';
+  title?: string;
+}
+
+export interface ReportJob {
+  id: string;
+  status: 'pending' | 'processing' | 'completed' | 'failed';
+  progress: number;
+  createdAt: Date;
+  completedAt?: Date;
+  downloadUrl?: string;
+  error?: string;
+}
+```
+
+<!-- НАСТРОЙКА: Добавляйте новые форматы в union type 'xlsx' | 'pdf' | 'csv' -->
+
+## Shared библиотеки (`libs/`)
+
+Переиспользуемые пакеты монорепозитория:
+
+```
+libs/
+├── contracts/           # Shared TypeScript типы, DTO, API контракты
+├── eslint-config/       # Shared ESLint конфигурация для всех пакетов
+├── logger/              # Shared structured logger (winston/pino)
+└── plugin-system/       # Декораторы @ReportPlugin и интерфейсы IReportGenerator
+```
+
+### Ключевые абстракции из `libs/`:
+- `IReportGenerator` (`plugin-system`) — интерфейс плагина отчёта
+- `IDataSourceAdapter` (`plugin-system`) — адаптер источника данных
+- `IFileGenerator` (`plugin-system`) — генератор конкретного формата файла
+- Shared DTO/типы (`contracts`) — `ReportJobDto`, `GenerateReportRequestDto`, etc.
+
+<!-- НАСТРОЙКА: При добавлении нового lib-пакета обновляйте tsconfig paths во всех apps -->
+
+## Компоненты Report Platform
+
+### Data Source Adapters
+Унифицированный доступ к различным источникам данных через `IDataSourceAdapter`.
+
+Полный интерфейс, типы `DataSourceType` и реализации адаптеров — см. **`plugin-architecture.mdc`**.
+
+Реализации для прототипа:
+- `DatabaseAdapter` — PostgreSQL через pg/Prisma
+- `ExternalApiAdapter` — REST API через axios
+- `MockDataAdapter` — статические данные для демонстрации
+
+### Report Engine
+Центральный компонент обработки отчетов:
+- **Plugin Discovery**: сканирование и регистрация отчетов
+- **Parameter Validation**: проверка входных данных
+- **Data Pipeline**: источники → трансформация → агрегация
+- **Format Generation**: вывод в XLSX/PDF/другие форматы
+
+### File Generation System
+```typescript
+export interface IFileGenerator {
+  readonly format: string;
+
+  generate(data: ReportData, template?: ReportTemplate): Promise<Buffer>;
+  supports(format: string): boolean;
+}
+
+class XlsxGenerator implements IFileGenerator { /* ExcelJS */ }
+class PdfGenerator implements IFileGenerator { /* PDFKit, jsPDF */ }
+```
+
+## Жизненный цикл отчета
+
+### Report Lifecycle Pipeline:
+```mermaid
+graph LR
+    Request[API Request] --> Validate[Validate Parameters]
+    Validate --> Queue[Add to Queue]
+    Queue --> Process[Background Processing]
+    Process --> Fetch[Fetch Data]
+    Fetch --> Transform[Transform & Aggregate]  
+    Transform --> Generate[Generate File]
+    Generate --> Store[Store Result]
+    Store --> Notify[Notify Completion]
+```
+
+### Этапы обработки:
+1. **Валидация запроса**: проверка типа отчета и параметров
+2. **Постановка в очередь**: создание асинхронной задачи
+3. **Получение данных**: через соответствующие адаптеры
+4. **Трансформация**: агрегация и обработка по бизнес-правилам
+5. **Генерация файла**: создание XLSX/PDF через генераторы
+6. **Сохранение результата**: в файловое хранилище
+7. **Уведомление**: обновление статуса задачи
+
+## Принципы разработки Report Platform
+
+1. **Plugin-first**: новый отчет = новый плагин с декоратором
+2. **Асинхронность по умолчанию**: вся генерация в фоне через очереди
+3. **Унификация источников данных**: все через адаптеры IDataSourceAdapter
+4. **Форматная расширяемость**: новый формат = новый IFileGenerator
+5. **Fail-fast валидация**: проверяйте параметры до постановки в очередь
+6. **Наблюдаемость**: детальное логирование каждого этапа генерации
+7. **Прототип-friendly**: используйте моки и заглушки для демонстрации
+
+<!-- PROTOTYPE: В прототипе можно использовать in-memory очереди и mock данные -->
+<!-- PRODUCTION: Добавить мониторинг, метрики, распределенное хранение файлов -->

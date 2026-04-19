@@ -1,0 +1,523 @@
+---
+alwaysApply: false
+---
+# Plugin-based архитектура отчетов
+
+Правила для системы плагинов Report Platform, обеспечивающей быстрое добавление новых типов отчетов.
+
+## Философия Plugin System
+
+**Цель**: От идеи до готового отчета за один рабочий день.
+
+### Ключевые принципы:
+- **Декларативность**: метаданные отчета описываются декораторами
+- **Автоматическая регистрация**: плагины находятся и регистрируются при запуске
+- **Типобезопасность**: строгая типизация параметров и результатов
+- **Изоляция**: каждый плагин независим и тестируем
+- **Расширяемость**: поддержка новых форматов и источников данных
+
+## Базовые интерфейсы
+
+### IReportGenerator - основной интерфейс плагина:
+```typescript
+export interface IReportGenerator<TParams = any, TResult = any> {
+  readonly metadata: ReportMetadata;
+  
+  // Валидация входных параметров
+  validateParams(params: unknown): Promise<TParams>;
+  
+  // Основная логика генерации отчета
+  generate(params: TParams, context: ReportContext): Promise<TResult>;
+  
+  // Опциональные хуки жизненного цикла
+  beforeGenerate?(params: TParams): Promise<void>;
+  afterGenerate?(result: TResult): Promise<void>;
+  onError?(error: Error, params: TParams): Promise<void>;
+}
+
+export interface ReportMetadata {
+  name: string;                    // Уникальный идентификатор
+  displayName: string;             // Человеко-читаемое название
+  description?: string;            // Описание отчета
+  version: string;                 // Версия плагина
+  formats: ReportFormat[];         // Поддерживаемые форматы
+  dataSources: DataSourceType[];   // Требуемые источники данных
+  parametersSchema: JSONSchema7;   // Схема валидации параметров
+  estimatedDuration?: number;      // Примерное время генерации (мс)
+  tags?: string[];                // Теги для категоризации
+}
+```
+
+### IDataSourceAdapter - адаптер источника данных:
+```typescript
+export interface IDataSourceAdapter {
+  readonly type: DataSourceType;
+  readonly name: string;
+  
+  // Подключение к источнику
+  connect(config: DataSourceConfig): Promise<void>;
+  
+  // Выполнение запроса
+  query<T = any>(query: DataQuery): Promise<DataResult<T>>;
+  
+  // Проверка доступности
+  healthCheck(): Promise<HealthStatus>;
+  
+  // Закрытие соединения
+  disconnect(): Promise<void>;
+}
+
+export type DataSourceType = 'database' | 'external-api' | 'file' | 'mock';
+export type ReportFormat = 'xlsx' | 'pdf' | 'csv' | 'json';
+```
+
+## Декоратор @ReportPlugin
+
+### Регистрация плагина через декоратор:
+```typescript
+import { ReportPlugin } from '@app/plugin-system';
+import { z } from 'zod';
+
+const SalesSummaryParamsSchema = z.object({
+  dateRange: z.object({
+    start: z.date(),
+    end: z.date()
+  }),
+  groupBy: z.enum(['day', 'week', 'month']),
+  includeCharts: z.boolean().default(true)
+});
+
+@ReportPlugin({
+  name: 'sales-summary',
+  displayName: 'Sales Summary Report',
+  description: 'Comprehensive sales performance analysis',
+  version: '1.0.0',
+  formats: ['xlsx', 'pdf'],
+  dataSources: ['database', 'external-api'],
+  parametersSchema: zodToJsonSchema(SalesSummaryParamsSchema),
+  estimatedDuration: 30000, // 30 секунд
+  tags: ['sales', 'analytics', 'summary']
+})
+export class SalesSummaryReportPlugin implements IReportGenerator {
+  constructor(
+    @Inject(DATABASE_ADAPTER) private readonly db: IDataSourceAdapter,
+    @Inject(CRM_API_ADAPTER) private readonly crmApi: IDataSourceAdapter,
+    private readonly logger: Logger
+  ) {}
+
+  async validateParams(params: unknown) {
+    return SalesSummaryParamsSchema.parse(params);
+  }
+
+  async generate(
+    params: z.infer<typeof SalesSummaryParamsSchema>,
+    context: ReportContext
+  ): Promise<ReportData> {
+    this.logger.log('Generating Sales Summary Report', { params });
+
+    // 1. Получение данных из разных источников
+    const salesData = await this.fetchSalesData(params.dateRange);
+    const crmData = await this.fetchCrmData(params.dateRange);
+
+    // 2. Объединение и трансформация
+    const aggregatedData = this.aggregateData(salesData, crmData, params.groupBy);
+
+    // 3. Подготовка для генерации
+    return {
+      title: `Sales Summary (${params.dateRange.start} - ${params.dateRange.end})`,
+      data: aggregatedData,
+      charts: params.includeCharts ? this.generateCharts(aggregatedData) : [],
+      metadata: {
+        generatedAt: new Date(),
+        parameters: params,
+        recordsCount: aggregatedData.length
+      }
+    };
+  }
+
+  private async fetchSalesData(dateRange: DateRange): Promise<SalesRecord[]> {
+    return this.db.query({
+      type: 'sql',
+      query: `
+        SELECT date, amount, product_id, customer_id 
+        FROM sales 
+        WHERE date BETWEEN $1 AND $2
+      `,
+      params: [dateRange.start, dateRange.end]
+    });
+  }
+
+  private async fetchCrmData(dateRange: DateRange): Promise<CrmRecord[]> {
+    return this.crmApi.query({
+      type: 'rest',
+      endpoint: '/api/customers',
+      params: { 
+        created_after: dateRange.start,
+        created_before: dateRange.end
+      }
+    });
+  }
+
+  private aggregateData(
+    sales: SalesRecord[], 
+    crm: CrmRecord[], 
+    groupBy: 'day' | 'week' | 'month'
+  ): AggregatedSalesData[] {
+    // Логика агрегации данных
+    // ...
+  }
+}
+```
+
+## Plugin Registry System
+
+### Автоматическое сканирование и регистрация:
+```typescript
+// application/plugins/plugin-registry.service.ts
+@Injectable()
+export class PluginRegistryService {
+  private readonly plugins = new Map<string, IReportGenerator>();
+  private readonly logger = new Logger(PluginRegistryService.name);
+
+  async onModuleInit() {
+    await this.discoverAndRegisterPlugins();
+  }
+
+  async discoverAndRegisterPlugins(): Promise<void> {
+    // Сканирование всех классов с декоратором @ReportPlugin
+    const pluginClasses = await this.scanForPlugins();
+    
+    for (const PluginClass of pluginClasses) {
+      try {
+        const instance = this.moduleRef.create(PluginClass);
+        await this.registerPlugin(instance);
+      } catch (error) {
+        this.logger.error(`Failed to register plugin ${PluginClass.name}`, error);
+      }
+    }
+
+    this.logger.log(`Registered ${this.plugins.size} report plugins`);
+  }
+
+  registerPlugin(plugin: IReportGenerator): void {
+    const { name } = plugin.metadata;
+    
+    if (this.plugins.has(name)) {
+      throw new Error(`Plugin ${name} is already registered`);
+    }
+
+    // Валидация метаданных
+    this.validatePluginMetadata(plugin.metadata);
+    
+    this.plugins.set(name, plugin);
+    this.logger.log(`Registered plugin: ${name}`);
+  }
+
+  getPlugin(name: string): IReportGenerator | null {
+    return this.plugins.get(name) || null;
+  }
+
+  getAllPlugins(): ReportMetadata[] {
+    return Array.from(this.plugins.values()).map(p => p.metadata);
+  }
+
+  getPluginsByFormat(format: ReportFormat): ReportMetadata[] {
+    return Array.from(this.plugins.values())
+      .filter(p => p.metadata.formats.includes(format))
+      .map(p => p.metadata);
+  }
+
+  getPluginsByTag(tag: string): ReportMetadata[] {
+    return Array.from(this.plugins.values())
+      .filter(p => p.metadata.tags?.includes(tag))
+      .map(p => p.metadata);
+  }
+}
+```
+
+## Жизненный цикл плагина
+
+### Этапы выполнения отчета:
+```mermaid
+graph TB
+    Request[API Request] --> Validate[Plugin Registry: Find Plugin]
+    Validate --> ParamValidation[Plugin: Validate Params]
+    ParamValidation --> BeforeHook[Plugin: beforeGenerate Hook]
+    BeforeHook --> Generate[Plugin: generate Method]
+    Generate --> AfterHook[Plugin: afterGenerate Hook]
+    AfterHook --> Format[File Generator: Create Output]
+    Format --> Store[File Storage: Save Result]
+    Store --> Complete[Update Job Status]
+    
+    Generate -.-> Error[Plugin: onError Hook]
+    Error --> Retry[Retry Logic]
+    Retry --> Generate
+```
+
+### Реализация жизненного цикла:
+```typescript
+// application/use-cases/generate-report.use-case.ts
+@Injectable()
+export class GenerateReportUseCase {
+  constructor(
+    private readonly pluginRegistry: PluginRegistryService,
+    private readonly fileGenerators: FileGeneratorRegistry,
+    private readonly logger: Logger
+  ) {}
+
+  async execute(request: GenerateReportRequest): Promise<ReportJob> {
+    const { reportType, parameters, format } = request;
+
+    // 1. Получение плагина
+    const plugin = this.pluginRegistry.getPlugin(reportType);
+    if (!plugin) {
+      throw new ReportPluginNotFoundError(reportType);
+    }
+
+    try {
+      // 2. Валидация параметров
+      const validatedParams = await plugin.validateParams(parameters);
+
+      // 3. Before hook
+      if (plugin.beforeGenerate) {
+        await plugin.beforeGenerate(validatedParams);
+      }
+
+      // 4. Основная генерация
+      const context: ReportContext = {
+        jobId: request.jobId,
+        userId: request.userId,
+        format,
+        startTime: new Date()
+      };
+
+      const reportData = await plugin.generate(validatedParams, context);
+
+      // 5. After hook
+      if (plugin.afterGenerate) {
+        await plugin.afterGenerate(reportData);
+      }
+
+      // 6. Генерация файла
+      const fileGenerator = this.fileGenerators.getGenerator(format);
+      const fileBuffer = await fileGenerator.generate(reportData);
+
+      return {
+        id: request.jobId,
+        status: 'completed',
+        data: reportData,
+        file: fileBuffer,
+        completedAt: new Date()
+      };
+
+    } catch (error) {
+      // Error hook
+      if (plugin.onError) {
+        await plugin.onError(error, validatedParams);
+      }
+      
+      this.logger.error(`Report generation failed: ${reportType}`, error);
+      throw error;
+    }
+  }
+}
+```
+
+## Валидация параметров
+
+### Schema-based валидация с Zod:
+```typescript
+// Базовые схемы для переиспользования
+export const CommonSchemas = {
+  dateRange: z.object({
+    start: z.date(),
+    end: z.date()
+  }).refine(data => data.end >= data.start, {
+    message: "End date must be after start date"
+  }),
+
+  pagination: z.object({
+    page: z.number().min(1).default(1),
+    limit: z.number().min(1).max(1000).default(100)
+  }),
+
+  sorting: z.object({
+    field: z.string(),
+    direction: z.enum(['asc', 'desc']).default('asc')
+  })
+};
+
+// Композиция схем для конкретного отчета
+const CustomerReportParamsSchema = z.object({
+  dateRange: CommonSchemas.dateRange,
+  customerSegment: z.enum(['all', 'premium', 'regular', 'trial']).default('all'),
+  includeInactive: z.boolean().default(false),
+  grouping: z.enum(['country', 'segment', 'source']).optional(),
+  sorting: CommonSchemas.sorting.optional()
+});
+
+// Автоматическая генерация JSON Schema для метаданных
+export const getJsonSchema = <T>(zodSchema: z.ZodType<T>): JSONSchema7 => {
+  return zodToJsonSchema(zodSchema);
+};
+```
+
+## Data Source Adapters
+
+### Реализация адаптеров источников данных:
+```typescript
+// infrastructure/data-sources/database.adapter.ts
+@Injectable()
+export class DatabaseAdapter implements IDataSourceAdapter {
+  readonly type = 'database' as const;
+  readonly name = 'PostgreSQL Database';
+
+  constructor(private readonly db: Pool) {}
+
+  async connect(config: DatabaseConfig): Promise<void> {
+    // Подключение уже установлено через DI
+    await this.healthCheck();
+  }
+
+  async query<T = any>(query: SqlQuery): Promise<DataResult<T>> {
+    const startTime = Date.now();
+    
+    try {
+      const result = await this.db.query(query.query, query.params);
+      
+      return {
+        data: result.rows,
+        count: result.rowCount,
+        executionTime: Date.now() - startTime,
+        metadata: {
+          query: query.query,
+          params: query.params
+        }
+      };
+    } catch (error) {
+      throw new DataSourceError(`Database query failed: ${error.message}`);
+    }
+  }
+
+  async healthCheck(): Promise<HealthStatus> {
+    try {
+      await this.db.query('SELECT 1');
+      return { status: 'healthy', timestamp: new Date() };
+    } catch (error) {
+      return { 
+        status: 'unhealthy', 
+        error: error.message, 
+        timestamp: new Date() 
+      };
+    }
+  }
+
+  async disconnect(): Promise<void> {
+    // Pool управляется на уровне модуля
+  }
+}
+
+// infrastructure/data-sources/external-api.adapter.ts
+@Injectable()  
+export class ExternalApiAdapter implements IDataSourceAdapter {
+  readonly type = 'external-api' as const;
+  readonly name = 'External REST API';
+
+  constructor(private readonly httpClient: HttpService) {}
+
+  async query<T = any>(query: ApiQuery): Promise<DataResult<T>> {
+    try {
+      const response = await this.httpClient.axiosRef({
+        method: query.method || 'GET',
+        url: query.endpoint,
+        params: query.params,
+        data: query.body,
+        timeout: query.timeout || 30000
+      });
+
+      return {
+        data: response.data,
+        count: Array.isArray(response.data) ? response.data.length : 1,
+        metadata: {
+          endpoint: query.endpoint,
+          statusCode: response.status
+        }
+      };
+    } catch (error) {
+      throw new DataSourceError(`API request failed: ${error.message}`);
+    }
+  }
+}
+```
+
+## Тестирование плагинов
+
+### Unit тестирование плагина:
+```typescript
+// plugins/sales-summary.plugin.spec.ts
+describe('SalesSummaryReportPlugin', () => {
+  let plugin: SalesSummaryReportPlugin;
+  let mockDbAdapter: jest.Mocked<IDataSourceAdapter>;
+  let mockApiAdapter: jest.Mocked<IDataSourceAdapter>;
+
+  beforeEach(async () => {
+    mockDbAdapter = createMockDataSourceAdapter('database');
+    mockApiAdapter = createMockDataSourceAdapter('external-api');
+    
+    const module = await Test.createTestingModule({
+      providers: [
+        SalesSummaryReportPlugin,
+        { provide: DATABASE_ADAPTER, useValue: mockDbAdapter },
+        { provide: CRM_API_ADAPTER, useValue: mockApiAdapter }
+      ]
+    }).compile();
+
+    plugin = module.get(SalesSummaryReportPlugin);
+  });
+
+  describe('validateParams', () => {
+    it('should validate correct parameters', async () => {
+      const params = {
+        dateRange: { start: new Date('2024-01-01'), end: new Date('2024-01-31') },
+        groupBy: 'day' as const,
+        includeCharts: true
+      };
+
+      const result = await plugin.validateParams(params);
+      expect(result).toEqual(params);
+    });
+
+    it('should reject invalid date range', async () => {
+      const params = {
+        dateRange: { start: new Date('2024-01-31'), end: new Date('2024-01-01') },
+        groupBy: 'day' as const
+      };
+
+      await expect(plugin.validateParams(params)).rejects.toThrow();
+    });
+  });
+
+  describe('generate', () => {
+    it('should generate report with valid data', async () => {
+      // Arrange
+      const params = createValidParams();
+      const mockSalesData = createMockSalesData();
+      const mockCrmData = createMockCrmData();
+
+      mockDbAdapter.query.mockResolvedValueOnce({ data: mockSalesData });
+      mockApiAdapter.query.mockResolvedValueOnce({ data: mockCrmData });
+
+      // Act
+      const result = await plugin.generate(params, createMockContext());
+
+      // Assert
+      expect(result.title).toContain('Sales Summary');
+      expect(result.data).toBeDefined();
+      expect(result.metadata.recordsCount).toBeGreaterThan(0);
+    });
+  });
+});
+```
+
+<!-- PROTOTYPE: Начните с одного-двух простых плагинов для демонстрации -->
+<!-- PRODUCTION: Добавьте плагин-маркетплейс, версионирование, A/B тестирование -->
