@@ -2,30 +2,12 @@ import { Table, Progress, Button, Tooltip, Typography } from 'antd';
 import { DownloadOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
-import duration from 'dayjs/plugin/duration';
 import { JobStatusBadge } from './JobStatusBadge';
 import { reportsApi } from '../api/reports.api';
 import type { ReportJobDto } from '../types';
-
-dayjs.extend(duration);
+import { formatFileSize, formatJobElapsedDuration } from '../utils/format';
 
 const { Text } = Typography;
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function calcDuration(job: ReportJobDto): string {
-  if (!job.startedAt) return '—';
-  const end = job.completedAt ? dayjs(job.completedAt) : dayjs();
-  const start = dayjs(job.startedAt);
-  const ms = end.diff(start);
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-  return `${Math.round(ms / 60000)}min`;
-}
 
 interface Props {
   jobs: ReportJobDto[];
@@ -100,7 +82,7 @@ export function JobsTable({ jobs, loading }: Props) {
       title: 'Duration',
       key: 'duration',
       width: 90,
-      render: (_, record) => calcDuration(record),
+      render: (_, record) => formatJobElapsedDuration(record),
     },
     {
       title: 'Size',

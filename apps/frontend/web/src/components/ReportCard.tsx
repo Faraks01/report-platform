@@ -1,6 +1,7 @@
 import { Card, Tag, Button, Space, Typography, Tooltip } from 'antd';
 import { ClockCircleOutlined, DatabaseOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import type { ReportTypeDto } from '../types';
+import { formatDurationMs } from '../utils/format';
 
 const { Text, Paragraph } = Typography;
 
@@ -10,12 +11,6 @@ const DATA_SOURCE_COLORS: Record<string, string> = {
   file: 'orange',
   mock: 'purple',
 };
-
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60000) return `~${Math.round(ms / 1000)}s`;
-  return `~${Math.round(ms / 60000)}min`;
-}
 
 interface Props {
   report: ReportTypeDto;
@@ -93,7 +88,7 @@ export function ReportCard({ report, onGenerate }: Props) {
               <Tooltip title="Estimated generation time">
                 <ClockCircleOutlined style={{ marginRight: 6, color: '#8c8c8c' }} />
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  {formatDuration(report.estimatedDurationMs)}
+                  {formatDurationMs(report.estimatedDurationMs, 'estimate')}
                 </Text>
               </Tooltip>
             </div>
