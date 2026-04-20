@@ -24,16 +24,17 @@ export function ReportCard({ report, onGenerate }: Props) {
       style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
       bodyStyle={{ flex: 1, display: 'flex', flexDirection: 'column' }}
       actions={[
-        <Button
-          key="generate"
-          type="primary"
-          icon={<PlayCircleOutlined />}
-          onClick={() => onGenerate(report)}
-          style={{ margin: '0 16px' }}
-          block
-        >
-          Generate Report
-        </Button>,
+        <div key="generate-action" style={{ display: 'flex', padding: '0 16px' }}>
+          <Button
+            key="generate"
+            type="primary"
+            icon={<PlayCircleOutlined />}
+            onClick={() => onGenerate(report)}
+            style={{ flex: 1 }}
+          >
+            Generate Report
+          </Button>
+        </div>,
       ]}
     >
       <div style={{ flex: 1 }}>
