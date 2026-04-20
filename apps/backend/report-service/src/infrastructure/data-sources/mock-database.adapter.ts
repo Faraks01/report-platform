@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Pool } from 'pg';
 import type { DataQuery, DataResult } from '@report-platform/plugin-system';
 import { AbstractMockDataSourceAdapter } from './abstract-mock-data-source.adapter';
 
@@ -13,44 +15,79 @@ interface SalesRecord {
   avg_order_value: number;
 }
 
-const MOCK_SALES_DATA: SalesRecord[] = [
-  { period: '2024-01', revenue: 142300, orders: 1120, product: 'Electronics', units: 340, avg_order_value: 127 },
-  { period: '2024-01', revenue: 58400, orders: 870, product: 'Clothing', units: 1050, avg_order_value: 67 },
-  { period: '2024-01', revenue: 21600, orders: 540, product: 'Books', units: 1620, avg_order_value: 40 },
-  { period: '2024-01', revenue: 34200, orders: 680, product: 'Food', units: 2100, avg_order_value: 50 },
-  { period: '2024-02', revenue: 155800, orders: 1240, product: 'Electronics', units: 370, avg_order_value: 126 },
-  { period: '2024-02', revenue: 62100, orders: 920, product: 'Clothing', units: 1130, avg_order_value: 68 },
-  { period: '2024-02', revenue: 19800, orders: 495, product: 'Books', units: 1500, avg_order_value: 40 },
-  { period: '2024-02', revenue: 38700, orders: 760, product: 'Food', units: 2350, avg_order_value: 51 },
-  { period: '2024-03', revenue: 168400, orders: 1350, product: 'Electronics', units: 410, avg_order_value: 125 },
-  { period: '2024-03', revenue: 71500, orders: 1050, product: 'Clothing', units: 1280, avg_order_value: 68 },
-  { period: '2024-03', revenue: 24300, orders: 610, product: 'Books', units: 1840, avg_order_value: 40 },
-  { period: '2024-03', revenue: 41900, orders: 820, product: 'Food', units: 2540, avg_order_value: 51 },
-  { period: '2024-04', revenue: 139600, orders: 1080, product: 'Electronics', units: 320, avg_order_value: 129 },
-  { period: '2024-04', revenue: 64200, orders: 960, product: 'Clothing', units: 1180, avg_order_value: 67 },
-  { period: '2024-04', revenue: 22100, orders: 550, product: 'Books', units: 1660, avg_order_value: 40 },
-  { period: '2024-04', revenue: 36500, orders: 715, product: 'Food', units: 2200, avg_order_value: 51 },
-  { period: '2024-05', revenue: 174200, orders: 1400, product: 'Electronics', units: 430, avg_order_value: 124 },
-  { period: '2024-05', revenue: 89300, orders: 1320, product: 'Clothing', units: 1620, avg_order_value: 68 },
-  { period: '2024-05', revenue: 26700, orders: 670, product: 'Books', units: 2010, avg_order_value: 40 },
-  { period: '2024-05', revenue: 45600, orders: 895, product: 'Food', units: 2780, avg_order_value: 51 },
-  { period: '2024-06', revenue: 198500, orders: 1580, product: 'Electronics', units: 490, avg_order_value: 126 },
-  { period: '2024-06', revenue: 95100, orders: 1400, product: 'Clothing', units: 1720, avg_order_value: 68 },
-  { period: '2024-06', revenue: 28400, orders: 710, product: 'Books', units: 2140, avg_order_value: 40 },
-  { period: '2024-06', revenue: 49800, orders: 975, product: 'Food', units: 3020, avg_order_value: 51 },
-];
+function toIsoDate(value: unknown): string | null {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return null;
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return date.toISOString().slice(0, 10);
+}
 
 @Injectable()
-export class MockDatabaseAdapter extends AbstractMockDataSourceAdapter {
+export class MockDatabaseAdapter
+  extends AbstractMockDataSourceAdapter
+  implements OnModuleDestroy
+{
   readonly type = 'database' as const;
   readonly name = 'Mock PostgreSQL Database';
-  protected readonly delayMs = 200;
+  protected readonly delayMs = 50;
+  private pool: Pool | null = null;
+
+  constructor(private readonly config: ConfigService) {
+    super();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.pool) {
+      await this.pool.end();
+      this.pool = null;
+    }
+  }
+
+  private getPool(): Pool {
+    if (this.pool) {
+      return this.pool;
+    }
+
+    this.pool = new Pool({
+      host: this.config.get<string>('mockDatabase.host'),
+      port: this.config.get<number>('mockDatabase.port'),
+      database: this.config.get<string>('mockDatabase.name'),
+      user: this.config.get<string>('mockDatabase.user'),
+      password: this.config.get<string>('mockDatabase.password'),
+    });
+    return this.pool;
+  }
 
   protected async dispatchQuery<T>(query: DataQuery): Promise<DataResult<T>> {
     if (query.query === 'sales') {
+      const fromDate = toIsoDate(query.params?.dateFrom);
+      const toDate = toIsoDate(query.params?.dateTo);
+      const pool = this.getPool();
+      const sql = `
+        SELECT
+          to_char(date_trunc('month', sale_date), 'YYYY-MM') AS period,
+          SUM(revenue)::integer AS revenue,
+          SUM(orders)::integer AS orders,
+          product,
+          SUM(units)::integer AS units,
+          CASE
+            WHEN SUM(orders) = 0 THEN 0
+            ELSE ROUND(SUM(revenue)::numeric / SUM(orders))::integer
+          END AS avg_order_value
+        FROM mock_sales_records
+        WHERE ($1::date IS NULL OR sale_date >= $1::date)
+          AND ($2::date IS NULL OR sale_date <= $2::date)
+        GROUP BY 1, product
+        ORDER BY 1, product
+      `;
+      const rows = await pool.query<SalesRecord>(sql, [fromDate, toDate]);
       return {
-        data: MOCK_SALES_DATA as unknown as T[],
-        count: MOCK_SALES_DATA.length,
+        data: rows.rows as unknown as T[],
+        count: rows.rowCount ?? rows.rows.length,
         executionTimeMs: this.delayMs,
       };
     }

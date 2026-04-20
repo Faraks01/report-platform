@@ -63,7 +63,15 @@ export class SalesSummaryPlugin implements IReportGenerator<SalesSummaryParams> 
   }
 
   async generate(params: SalesSummaryParams, context: ReportContext): Promise<ReportData> {
-    const result = await this.db.query<SalesRecord>({ type: 'mock', query: 'sales' });
+    const result = await this.db.query<SalesRecord>({
+      type: 'mock',
+      query: 'sales',
+      params: {
+        dateFrom: params.dateFrom,
+        dateTo: params.dateTo,
+        groupBy: params.groupBy,
+      },
+    });
     const records = result.data;
 
     const summaryMap = new Map<string, { revenue: number; orders: number }>();

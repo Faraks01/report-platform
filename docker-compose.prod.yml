@@ -1,0 +1,26 @@
+version: '3.9'
+
+services:
+  report-service:
+    environment:
+      NODE_ENV: production
+      DATABASE_HOST: ${DATABASE_HOST}
+      DATABASE_PORT: ${DATABASE_PORT}
+      DATABASE_NAME: ${DATABASE_NAME}
+      DATABASE_USER: ${DATABASE_USER}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD}
+      MOCK_DATABASE_HOST: ${MOCK_DATABASE_HOST}
+      MOCK_DATABASE_PORT: ${MOCK_DATABASE_PORT}
+      MOCK_DATABASE_NAME: ${MOCK_DATABASE_NAME}
+      MOCK_DATABASE_USER: ${MOCK_DATABASE_USER}
+      MOCK_DATABASE_PASSWORD: ${MOCK_DATABASE_PASSWORD}
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  mock-postgres:
+    profiles: ['dev-only']

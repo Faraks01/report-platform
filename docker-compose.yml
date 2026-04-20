@@ -20,6 +20,25 @@ services:
     networks:
       - report-network
 
+  mock-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${MOCK_POSTGRES_DB:-reportmockdb}
+      POSTGRES_USER: ${MOCK_POSTGRES_USER:-report}
+      POSTGRES_PASSWORD: ${MOCK_POSTGRES_PASSWORD:-reportpass}
+    ports:
+      - "5433:5432"
+    volumes:
+      - mock_postgres_data:/var/lib/postgresql/data
+      - ./docker/mock-postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${MOCK_POSTGRES_USER:-report} -d ${MOCK_POSTGRES_DB:-reportmockdb}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - report-network
+
   redis:
     image: redis:7-alpine
     command: redis-server --save "" --appendonly no
@@ -45,6 +64,11 @@ services:
       DATABASE_NAME: ${POSTGRES_DB:-reportdb}
       DATABASE_USER: ${POSTGRES_USER:-report}
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-reportpass}
+      MOCK_DATABASE_HOST: mock-postgres
+      MOCK_DATABASE_PORT: 5432
+      MOCK_DATABASE_NAME: ${MOCK_POSTGRES_DB:-reportmockdb}
+      MOCK_DATABASE_USER: ${MOCK_POSTGRES_USER:-report}
+      MOCK_DATABASE_PASSWORD: ${MOCK_POSTGRES_PASSWORD:-reportpass}
       REDIS_HOST: redis
       REDIS_PORT: ${REDIS_PORT:-6379}
       FILE_STORAGE_PATH: /app/report_files
@@ -52,6 +76,8 @@ services:
       - report_files:/app/report_files
     depends_on:
       postgres:
+        condition: service_healthy
+      mock-postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -103,6 +129,7 @@ services:
 
 volumes:
   postgres_data:
+  mock_postgres_data:
   report_files:
 
 networks:

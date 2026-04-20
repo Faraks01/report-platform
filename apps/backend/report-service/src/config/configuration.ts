@@ -7,6 +7,13 @@ export default () => ({
     user: process.env.DATABASE_USER ?? 'report',
     password: process.env.DATABASE_PASSWORD ?? 'reportpass',
   },
+  mockDatabase: {
+    host: process.env.MOCK_DATABASE_HOST ?? 'localhost',
+    port: parseInt(process.env.MOCK_DATABASE_PORT ?? '5433', 10),
+    name: process.env.MOCK_DATABASE_NAME ?? 'reportmockdb',
+    user: process.env.MOCK_DATABASE_USER ?? 'report',
+    password: process.env.MOCK_DATABASE_PASSWORD ?? 'reportpass',
+  },
   redis: {
     host: process.env.REDIS_HOST ?? 'localhost',
     port: parseInt(process.env.REDIS_PORT ?? '6379', 10),
