@@ -4,9 +4,12 @@ RUN npm install -g pnpm@9 --silent
 # ---- Build frontend ----
 FROM base AS frontend-builder
 WORKDIR /monorepo
-COPY package.json pnpm-workspace.yaml .npmrc ./
+COPY package.json pnpm-workspace.yaml .npmrc tsconfig.base.json ./
+COPY libs/contracts/package.json ./libs/contracts/
+COPY libs/contracts/ ./libs/contracts/
 COPY apps/frontend/web/package.json ./apps/frontend/web/
 RUN pnpm install --no-frozen-lockfile --filter=@report-platform/web
+RUN pnpm --filter=@report-platform/contracts build
 COPY apps/frontend/web/ ./apps/frontend/web/
 RUN pnpm --filter=@report-platform/web build
 

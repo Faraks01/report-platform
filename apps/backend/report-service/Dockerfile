@@ -9,6 +9,7 @@ COPY libs/contracts/package.json ./libs/contracts/
 COPY libs/plugin-system/package.json ./libs/plugin-system/
 COPY libs/logger/package.json ./libs/logger/
 COPY libs/eslint-config/package.json ./libs/eslint-config/
+COPY libs/mime-map/package.json ./libs/mime-map/
 COPY apps/backend/report-service/package.json ./apps/backend/report-service/
 RUN pnpm install --no-frozen-lockfile
 
@@ -23,6 +24,7 @@ COPY apps/backend/report-service/nest-cli.json ./apps/backend/report-service/
 RUN pnpm --filter=@report-platform/contracts build && \
     pnpm --filter=@report-platform/plugin-system build && \
     pnpm --filter=@report-platform/logger build && \
+    pnpm --filter=@report-platform/mime-map build && \
     pnpm --filter=@report-platform/report-service build
 
 # ---- Runtime ----
@@ -40,6 +42,9 @@ COPY --from=installer /monorepo/libs/plugin-system/node_modules ./libs/plugin-sy
 COPY --from=builder /monorepo/libs/logger/dist ./libs/logger/dist
 COPY --from=builder /monorepo/libs/logger/package.json ./libs/logger/
 COPY --from=installer /monorepo/libs/logger/node_modules ./libs/logger/node_modules
+COPY --from=builder /monorepo/libs/mime-map/dist ./libs/mime-map/dist
+COPY --from=builder /monorepo/libs/mime-map/package.json ./libs/mime-map/
+COPY --from=installer /monorepo/libs/mime-map/node_modules ./libs/mime-map/node_modules
 COPY --from=builder /monorepo/apps/backend/report-service/dist ./apps/backend/report-service/dist
 COPY --from=builder /monorepo/apps/backend/report-service/package.json ./apps/backend/report-service/
 COPY --from=installer /monorepo/apps/backend/report-service/node_modules ./apps/backend/report-service/node_modules
