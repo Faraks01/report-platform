@@ -18,6 +18,12 @@ async function bootstrap(): Promise<void> {
     createProxyMiddleware({
       target: reportServiceUrl,
       changeOrigin: true,
+      pathRewrite: (incomingPath) => {
+        if (incomingPath.startsWith('/api/')) {
+          return incomingPath;
+        }
+        return `/api${incomingPath}`;
+      },
       on: {
         error: (err, _req, res) => {
           console.error('Proxy error:', err.message);
