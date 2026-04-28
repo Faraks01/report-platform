@@ -2,22 +2,41 @@ import { ArgumentsHost, Catch, ExceptionFilter, HttpStatus } from '@nestjs/commo
 import type { Response } from 'express';
 import {
   InvalidReportParametersError,
+  ReportFileNotFoundError,
+  ReportJobNotCompletedError,
   ReportJobNotFoundError,
   ReportPluginNotFoundError,
 } from '../../domain/errors/domain.errors';
 
-@Catch(ReportPluginNotFoundError, ReportJobNotFoundError, InvalidReportParametersError)
+@Catch(
+  ReportPluginNotFoundError,
+  ReportJobNotFoundError,
+  InvalidReportParametersError,
+  ReportJobNotCompletedError,
+  ReportFileNotFoundError,
+)
 export class DomainErrorFilter implements ExceptionFilter {
   catch(
     exception:
       | ReportPluginNotFoundError
       | ReportJobNotFoundError
-      | InvalidReportParametersError,
+      | InvalidReportParametersError
+      | ReportJobNotCompletedError
+      | ReportFileNotFoundError,
     host: ArgumentsHost,
   ): void {
     const res = host.switchToHttp().getResponse<Response>();
 
     if (exception instanceof InvalidReportParametersError) {
+      res.status(HttpStatus.BAD_REQUEST).json({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: exception.message,
+        error: 'Bad Request',
+      });
+      return;
+    }
+
+    if (exception instanceof ReportJobNotCompletedError) {
       res.status(HttpStatus.BAD_REQUEST).json({
         statusCode: HttpStatus.BAD_REQUEST,
         message: exception.message,
