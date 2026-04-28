@@ -18,3 +18,17 @@ export class InvalidReportParametersError extends Error {
     this.name = 'InvalidReportParametersError';
   }
 }
+
+export class ReportJobNotCompletedError extends Error {
+  constructor(jobId: string, status: string) {
+    super(`Report job "${jobId}" is not completed yet (status: ${status})`);
+    this.name = 'ReportJobNotCompletedError';
+  }
+}
+
+export class ReportFileNotFoundError extends Error {
+  constructor(jobId: string) {
+    super(`Report file not found for job "${jobId}"`);
+    this.name = 'ReportFileNotFoundError';
+  }
+}
