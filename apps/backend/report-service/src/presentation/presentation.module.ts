@@ -3,6 +3,7 @@ import { ReportsController } from './reports.controller';
 import { GenerateReportUseCase } from '../application/use-cases/generate-report.use-case';
 import { GetJobStatusUseCase } from '../application/use-cases/get-job-status.use-case';
 import { ListJobsUseCase } from '../application/use-cases/list-jobs.use-case';
+import { DownloadReportUseCase } from '../application/use-cases/download-report.use-case';
 import { PluginRegistryService } from '../application/plugins/plugin-registry.service';
 import { SalesSummaryPlugin } from '../application/plugins/sales-summary.plugin';
 import { UserActivityPlugin } from '../application/plugins/user-activity.plugin';
@@ -22,6 +23,7 @@ import { ReportQueueModule } from '../infrastructure/queues/report-queue.module'
     GenerateReportUseCase,
     GetJobStatusUseCase,
     ListJobsUseCase,
+    DownloadReportUseCase,
     PluginRegistryService,
     { provide: MOCK_DATABASE_ADAPTER, useClass: MockDatabaseAdapter },
     { provide: MOCK_API_ADAPTER, useClass: MockApiAdapter },
